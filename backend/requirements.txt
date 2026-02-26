@@ -11,7 +11,7 @@ pydantic-settings==2.5.2
 sqlalchemy==2.0.35
 asyncpg==0.29.0
 alembic==1.13.1
-psycopg2-binary==2.9.9
+psycopg2-binary==2.9.11
 clickhouse-connect==0.7.16
 
 # Redis & Caching
