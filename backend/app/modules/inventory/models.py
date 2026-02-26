@@ -4,7 +4,7 @@ Multi-tenant product catalog with categories and suppliers
 """
 
 from sqlalchemy import Column, String, Text, Boolean, DateTime, ForeignKey, Integer, Numeric, Enum as SQLEnum
-from sqlalchemy.orm import relationship
+from sqlalchemy.orm import relationship, backref
 from datetime import datetime
 import enum
 
@@ -138,7 +138,7 @@ class Category(Base, BaseModel):
     created_by = Column(Integer, ForeignKey("users.id"), nullable=True)
 
     # Relationships
-    parent = relationship("Category", remote_side="Category.id", backref="children")
+    parent = relationship("Category", remote_side="Category.id", backref=backref("children", lazy="selectin"))
     products = relationship("Product", back_populates="category")
 
     def __repr__(self):

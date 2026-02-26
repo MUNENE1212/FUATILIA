@@ -283,6 +283,7 @@ class CategoryService:
         query = (
             select(Category)
             .where(and_(*conditions))
+            .options(selectinload(Category.children))
             .order_by(Category.display_order, Category.name)
             .offset(skip)
             .limit(limit)
