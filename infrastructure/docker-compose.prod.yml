@@ -1,0 +1,500 @@
+# SmartBiz v2 Production Docker Compose
+# Optimized for 2-4GB RAM VPS
+# Total estimated memory: ~1.6GB
+#
+# Usage:
+#   docker compose -f docker-compose.prod.yml up -d
+#   docker compose -f docker-compose.prod.yml --profile monitoring up -d  # Include monitoring
+
+version: "3.8"
+
+networks:
+  smartbiz-network:
+    driver: bridge
+  traefik-public:
+    external: true
+
+volumes:
+  postgres_data:
+    driver: local
+  redis_data:
+    driver: local
+  metabase_data:
+    driver: local
+  prometheus_data:
+    driver: local
+  grafana_data:
+    driver: local
+  traefik_certs:
+    driver: local
+  backup_data:
+    driver: local
+
+secrets:
+  db_password:
+    file: ./secrets/db_password.txt
+  redis_password:
+    file: ./secrets/redis_password.txt
+  jwt_secret:
+    file: ./secrets/jwt_secret.txt
+  metabase_encryption_key:
+    file: ./secrets/metabase_encryption_key.txt
+
+x-healthcheck-defaults: &healthcheck-defaults
+  interval: 30s
+  timeout: 10s
+  retries: 3
+  start_period: 40s
+
+x-app-env: &app-env
+  TZ: UTC
+
+services:
+  # ==========================================
+  # REVERSE PROXY - Traefik
+  # Memory: ~50MB
+  # ==========================================
+  traefik:
+    image: traefik:v3.0
+    container_name: smartbiz-traefik
+    restart: unless-stopped
+    security_opt:
+      - no-new-privileges:true
+    command:
+      - "--api.dashboard=true"
+      - "--api.insecure=false"
+      - "--providers.docker=true"
+      - "--providers.docker.exposedbydefault=false"
+      - "--providers.docker.network=smartbiz-network"
+      - "--entrypoints.web.address=:80"
+      - "--entrypoints.websecure.address=:443"
+      - "--entrypoints.web.http.redirections.entrypoint.to=websecure"
+      - "--entrypoints.web.http.redirections.entrypoint.scheme=https"
+      - "--certificatesresolvers.letsencrypt.acme.tlschallenge=true"
+      - "--certificatesresolvers.letsencrypt.acme.email=${ACME_EMAIL:-admin@smartbiz.local}"
+      - "--certificatesresolvers.letsencrypt.acme.storage=/etc/traefik/acme.json"
+      - "--metrics.prometheus=true"
+      - "--metrics.prometheus.addEntryPointsLabels=true"
+      - "--metrics.prometheus.addServicesLabels=true"
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - traefik_certs:/etc/traefik
+    networks:
+      - smartbiz-network
+      - traefik-public
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "traefik", "healthcheck"]
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+        reservations:
+          memory: 32M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.traefik.rule=Host(`traefik.${DOMAIN:-smartbiz.local}`)"
+      - "traefik.http.routers.traefik.entrypoints=websecure"
+      - "traefik.http.routers.traefik.tls.certresolver=letsencrypt"
+      - "traefik.http.routers.traefik.service=api@internal"
+      - "traefik.http.services.traefik.loadbalancer.server.port=8080"
+
+  # ==========================================
+  # DATABASE - PostgreSQL 16
+  # Memory: ~256MB
+  # ==========================================
+  postgres:
+    image: postgres:16-alpine
+    container_name: smartbiz-postgres
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      POSTGRES_USER: ${POSTGRES_USER:-smartbiz}
+      POSTGRES_PASSWORD_FILE: /run/secrets/db_password
+      POSTGRES_DB: ${POSTGRES_DB:-smartbiz_v2}
+      # Performance tuning for limited RAM
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C.UTF-8"
+    command:
+      - "postgres"
+      - "-c"
+      - "shared_buffers=64MB"
+      - "-c"
+      - "effective_cache_size=192MB"
+      - "-c"
+      - "work_mem=2MB"
+      - "-c"
+      - "maintenance_work_mem=32MB"
+      - "-c"
+      - "max_connections=100"
+      - "-c"
+      - "random_page_cost=1.1"
+      - "-c"
+      - "effective_io_concurrency=200"
+      - "-c"
+      - "wal_buffers=4MB"
+      - "-c"
+      - "checkpoint_completion_target=0.9"
+    secrets:
+      - db_password
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./backup:/backup:ro
+    networks:
+      - smartbiz-network
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-smartbiz} -d ${POSTGRES_DB:-smartbiz_v2}"]
+    deploy:
+      resources:
+        limits:
+          memory: 320M
+        reservations:
+          memory: 128M
+    labels:
+      - "traefik.enable=false"
+
+  # ==========================================
+  # CACHE & QUEUE - Redis 7
+  # Memory: ~64MB
+  # ==========================================
+  redis:
+    image: redis:7-alpine
+    container_name: smartbiz-redis
+    restart: unless-stopped
+    command:
+      - "redis-server"
+      - "--save"
+      - "60"
+      - "1000"
+      - "--maxmemory"
+      - "48mb"
+      - "--maxmemory-policy"
+      - "allkeys-lru"
+      - "--requirepass"
+      - "${REDIS_PASSWORD:-}"
+    environment:
+      <<: *app-env
+    volumes:
+      - redis_data:/data
+    networks:
+      - smartbiz-network
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD:-}", "ping"]
+    deploy:
+      resources:
+        limits:
+          memory: 80M
+        reservations:
+          memory: 32M
+    labels:
+      - "traefik.enable=false"
+
+  # ==========================================
+  # BACKEND API - FastAPI
+  # Memory: ~300MB
+  # ==========================================
+  backend:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.prod
+    image: smartbiz-backend:prod
+    container_name: smartbiz-backend
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      # Database
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-smartbiz}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-smartbiz_v2}
+      DATABASE_POOL_SIZE: 10
+      DATABASE_MAX_OVERFLOW: 5
+      # Redis
+      REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      ARQ_REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/1
+      # Security
+      SECRET_KEY_FILE: /run/secrets/jwt_secret
+      ACCESS_TOKEN_EXPIRE_MINUTES: 30
+      REFRESH_TOKEN_EXPIRE_DAYS: 7
+      # CORS
+      CORS_ORIGINS: ${CORS_ORIGINS:-https://${DOMAIN:-smartbiz.local}}
+      # Environment
+      ENVIRONMENT: production
+      DEBUG: "false"
+      # Uvicorn workers (optimized for 2 CPU cores)
+      UVICORN_WORKERS: 2
+      UVICORN_LIMIT_CONCURRENCY: 100
+      UVICORN_TIMEOUT_KEEP_ALIVE: 5
+    secrets:
+      - jwt_secret
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - smartbiz-network
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "curl", "-f", "http://localhost:8000/health"]
+    deploy:
+      resources:
+        limits:
+          memory: 350M
+        reservations:
+          memory: 200M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.backend.rule=Host(`api.${DOMAIN:-smartbiz.local}`)"
+      - "traefik.http.routers.backend.entrypoints=websecure"
+      - "traefik.http.routers.backend.tls.certresolver=letsencrypt"
+      - "traefik.http.services.backend.loadbalancer.server.port=8000"
+      - "traefik.http.services.backend.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.backend.loadbalancer.healthcheck.interval=30s"
+      - "traefik.http.middlewares.backend-ratelimit.ratelimit.average=100"
+      - "traefik.http.middlewares.backend-ratelimit.ratelimit.burst=50"
+      - "traefik.http.routers.backend.middlewares=backend-ratelimit"
+
+  # ==========================================
+  # BACKGROUND WORKER - ARQ
+  # Memory: ~150MB
+  # ==========================================
+  arq-worker:
+    build:
+      context: ../backend
+      dockerfile: Dockerfile.prod
+    image: smartbiz-backend:prod
+    container_name: smartbiz-arq-worker
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-smartbiz}:${POSTGRES_PASSWORD:-password}@postgres:5432/${POSTGRES_DB:-smartbiz_v2}
+      REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/0
+      ARQ_REDIS_URL: redis://:${REDIS_PASSWORD:-}@redis:6379/1
+      ENVIRONMENT: production
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - smartbiz-network
+    command: ["python", "-m", "arq", "app.tasks.arq_config.WorkerSettings"]
+    deploy:
+      resources:
+        limits:
+          memory: 200M
+        reservations:
+          memory: 100M
+    labels:
+      - "traefik.enable=false"
+
+  # ==========================================
+  # FRONTEND - Next.js
+  # Memory: ~150MB
+  # ==========================================
+  frontend:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile.prod
+    image: smartbiz-frontend:prod
+    container_name: smartbiz-frontend
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      NODE_ENV: production
+      NEXT_PUBLIC_API_URL: https://api.${DOMAIN:-smartbiz.local}
+      NEXT_PUBLIC_APP_URL: https://${DOMAIN:-smartbiz.local}
+      # Memory optimization
+      NODE_OPTIONS: "--max-old-space-size=128"
+    depends_on:
+      backend:
+        condition: service_healthy
+    networks:
+      - smartbiz-network
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/health"]
+    deploy:
+      resources:
+        limits:
+          memory: 200M
+        reservations:
+          memory: 100M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.frontend.rule=Host(`${DOMAIN:-smartbiz.local}`)"
+      - "traefik.http.routers.frontend.entrypoints=websecure"
+      - "traefik.http.routers.frontend.tls.certresolver=letsencrypt"
+      - "traefik.http.services.frontend.loadbalancer.server.port=3000"
+      - "traefik.http.services.frontend.loadbalancer.healthcheck.path=/health"
+      - "traefik.http.services.frontend.loadbalancer.healthcheck.interval=30s"
+
+  # ==========================================
+  # BUSINESS INTELLIGENCE - Metabase
+  # Memory: ~512MB
+  # ==========================================
+  metabase:
+    image: metabase/metabase:latest
+    container_name: smartbiz-metabase
+    restart: unless-stopped
+    environment:
+      <<: *app-env
+      MB_DB_TYPE: postgres
+      MB_DB_DBNAME: ${POSTGRES_DB:-smartbiz_v2}
+      MB_DB_PORT: 5432
+      MB_DB_USER: ${POSTGRES_USER:-smartbiz}
+      MB_DB_PASS: ${POSTGRES_PASSWORD:-password}
+      MB_DB_HOST: postgres
+      MB_ENCRYPTION_SECRET_KEY_FILE: /run/secrets/metabase_encryption_key
+      # Java memory constraints for low-RAM VPS
+      JAVA_OPTS: "-Xms256m -Xmx512m -XX:+UseG1GC -XX:MaxGCPauseMillis=200"
+      # Performance settings
+      MB_JETTY_THREADS_MAX: 25
+      MB_JETTY_THREADS_MIN: 4
+    secrets:
+      - metabase_encryption_key
+    volumes:
+      - metabase_data:/metabase-data
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - smartbiz-network
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "curl", "-f", "http://localhost:3000/api/health"]
+      start_period: 120s
+    deploy:
+      resources:
+        limits:
+          memory: 600M
+        reservations:
+          memory: 300M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.metabase.rule=Host(`analytics.${DOMAIN:-smartbiz.local}`)"
+      - "traefik.http.routers.metabase.entrypoints=websecure"
+      - "traefik.http.routers.metabase.tls.certresolver=letsencrypt"
+      - "traefik.http.services.metabase.loadbalancer.server.port=3000"
+
+  # ==========================================
+  # MONITORING STACK (Optional - use --profile monitoring)
+  # ==========================================
+
+  # Prometheus - Metrics Collection
+  # Memory: ~100MB
+  prometheus:
+    image: prom/prometheus:v2.48.0
+    container_name: smartbiz-prometheus
+    restart: unless-stopped
+    profiles:
+      - monitoring
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.path=/prometheus"
+      - "--storage.tsdb.retention.time=15d"
+      - "--storage.tsdb.retention.size=2GB"
+      - "--web.console.libraries=/etc/prometheus/console_libraries"
+      - "--web.console.templates=/etc/prometheus/consoles"
+      - "--web.enable-lifecycle"
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+    networks:
+      - smartbiz-network
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:9090/-/healthy"]
+    deploy:
+      resources:
+        limits:
+          memory: 150M
+        reservations:
+          memory: 64M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.prometheus.rule=Host(`prometheus.${DOMAIN:-smartbiz.local}`)"
+      - "traefik.http.routers.prometheus.entrypoints=websecure"
+      - "traefik.http.routers.prometheus.tls.certresolver=letsencrypt"
+      - "traefik.http.services.prometheus.loadbalancer.server.port=9090"
+
+  # Grafana - Visualization
+  # Memory: ~200MB
+  grafana:
+    image: grafana/grafana:10.2.2
+    container_name: smartbiz-grafana
+    restart: unless-stopped
+    profiles:
+      - monitoring
+    environment:
+      <<: *app-env
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:-admin}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-admin}
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_SERVER_ROOT_URL: "https://grafana.${DOMAIN:-smartbiz.local}"
+      GF_INSTALL_PLUGINS: ""
+      # Memory optimization
+      GF_DATABASE_QUERY_CACHE_CAPACITY: 10
+    volumes:
+      - grafana_data:/var/lib/grafana
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+    depends_on:
+      - prometheus
+    networks:
+      - smartbiz-network
+    healthcheck:
+      <<: *healthcheck-defaults
+      test: ["CMD", "wget", "--no-verbose", "--tries=1", "--spider", "http://localhost:3000/api/health"]
+    deploy:
+      resources:
+        limits:
+          memory: 256M
+        reservations:
+          memory: 128M
+    labels:
+      - "traefik.enable=true"
+      - "traefik.http.routers.grafana.rule=Host(`grafana.${DOMAIN:-smartbiz.local}`)"
+      - "traefik.http.routers.grafana.entrypoints=websecure"
+      - "traefik.http.routers.grafana.tls.certresolver=letsencrypt"
+      - "traefik.http.services.grafana.loadbalancer.server.port=3000"
+
+  # ==========================================
+  # BACKUP SERVICE - Automated Backups
+  # ==========================================
+  backup:
+    image: prodrigestivill/postgres-backup-local:16-alpine
+    container_name: smartbiz-backup
+    restart: unless-stopped
+    profiles:
+      - backup
+    environment:
+      <<: *app-env
+      POSTGRES_HOST: postgres
+      POSTGRES_DB: ${POSTGRES_DB:-smartbiz_v2}
+      POSTGRES_USER: ${POSTGRES_USER:-smartbiz}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-password}
+      # Backup schedule (cron format)
+      SCHEDULE: "@daily"
+      # Retention
+      BACKUP_KEEP_DAYS: 7
+      BACKUP_KEEP_WEEKS: 4
+      BACKUP_KEEP_MONTHS: 3
+      # Compression
+      BACKUP_COMPRESSION: gzip
+    volumes:
+      - backup_data:/backups
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - smartbiz-network
+    deploy:
+      resources:
+        limits:
+          memory: 64M
+        reservations:
+          memory: 32M
+    labels:
+      - "traefik.enable=false"

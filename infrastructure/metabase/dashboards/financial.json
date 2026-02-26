@@ -1,0 +1,248 @@
+{
+  "name": "Financial Analytics",
+  "description": "Financial performance dashboard with cash flow, expenses, and profit/loss analysis",
+  "parameters": [
+    {
+      "id": "date_range",
+      "name": "Date Range",
+      "type": "date/all-options",
+      "default": "past30days"
+    },
+    {
+      "id": "tenant_id",
+      "name": "Tenant ID",
+      "type": "category",
+      "required": true
+    },
+    {
+      "id": "account_id",
+      "name": "Account",
+      "type": "category"
+    }
+  ],
+  "cards": [
+    {
+      "id": 1,
+      "name": "Cash Flow Trend",
+      "description": "Line chart showing income vs expenses over time",
+      "display": "line",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT transaction_date, SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE 0 END) as income, SUM(CASE WHEN transaction_type = 'expense' THEN amount ELSE 0 END) as expenses, SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE -amount END) as net_flow FROM v_cash_flow WHERE tenant_id = {{tenant_id}} AND transaction_date >= {{date_range}} GROUP BY transaction_date ORDER BY transaction_date"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["transaction_date"],
+        "graph.metrics": ["income", "expenses", "net_flow"],
+        "graph.colors": {"income": "#4CAF50", "expenses": "#F44336", "net_flow": "#2196F3"}
+      },
+      "row": 0,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 2,
+      "name": "Account Balances",
+      "description": "Table showing current balance for all accounts",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT a.name as account_name, a.account_type, a.current_balance, a.currency FROM accounts a WHERE a.tenant_id = {{tenant_id}} ORDER BY a.current_balance DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["current_balance"], "type": "currency"}
+        ]
+      },
+      "row": 6,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 3,
+      "name": "Account Balances Over Time",
+      "description": "Line chart tracking account balances",
+      "display": "line",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('day', t.created_at) as date, a.name as account, SUM(CASE WHEN t.transaction_type = 'income' THEN t.amount ELSE -t.amount END) OVER (PARTITION BY a.id ORDER BY DATE_TRUNC('day', t.created_at)) as running_balance FROM transactions t JOIN accounts a ON t.account_id = a.id WHERE a.tenant_id = {{tenant_id}} AND t.created_at >= {{date_range}} ORDER BY date"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["date"],
+        "graph.metrics": ["running_balance"]
+      },
+      "row": 6,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 4,
+      "name": "Expense Breakdown by Category",
+      "description": "Pie chart showing expenses by category",
+      "display": "pie",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT ec.name as category, SUM(t.amount) as total FROM transactions t JOIN expense_categories ec ON t.category_id = ec.id WHERE t.tenant_id = {{tenant_id}} AND t.transaction_type = 'expense' AND t.created_at >= {{date_range}} GROUP BY ec.name ORDER BY total DESC"
+        }
+      },
+      "visualization_settings": {
+        "pie.show_legend": true,
+        "pie.show_percentage": true
+      },
+      "row": 12,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 5,
+      "name": "Profit/Loss Trend",
+      "description": "Area chart showing cumulative profit/loss over time",
+      "display": "area",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('week', created_at) as week, SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE -amount END) as net_income, SUM(SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE -amount END)) OVER (ORDER BY DATE_TRUNC('week', created_at)) as cumulative_pl FROM transactions WHERE tenant_id = {{tenant_id}} AND created_at >= {{date_range}} GROUP BY week ORDER BY week"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["week"],
+        "graph.metrics": ["net_income", "cumulative_pl"],
+        "graph.y_axis.title_text": "Amount (KES)"
+      },
+      "row": 12,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 6,
+      "name": "Receivables Aging",
+      "description": "Table showing aged receivables breakdown",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT c.name as customer, SUM(CASE WHEN due_date >= CURRENT_DATE - INTERVAL '30 days' THEN amount_due ELSE 0 END) as current_0_30, SUM(CASE WHEN due_date < CURRENT_DATE - INTERVAL '30 days' AND due_date >= CURRENT_DATE - INTERVAL '60 days' THEN amount_due ELSE 0 END) as days_31_60, SUM(CASE WHEN due_date < CURRENT_DATE - INTERVAL '60 days' AND due_date >= CURRENT_DATE - INTERVAL '90 days' THEN amount_due ELSE 0 END) as days_61_90, SUM(CASE WHEN due_date < CURRENT_DATE - INTERVAL '90 days' THEN amount_due ELSE 0 END) as over_90_days FROM receivables r JOIN customers c ON r.customer_id = c.id WHERE r.tenant_id = {{tenant_id}} AND r.status = 'pending' GROUP BY c.name ORDER BY (current_0_30 + days_31_60 + days_61_90 + over_90_days) DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["current_0_30", "days_31_60", "days_61_90", "over_90_days"], "type": "currency"}
+        ],
+        "table.conditional_formatting": [
+          {"column": "over_90_days", "type": "greater_than", "value": 0, "color": "#F44336"}
+        ]
+      },
+      "row": 18,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 7,
+      "name": "Monthly Financial Summary",
+      "description": "Key financial metrics by month",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('month', created_at) as month, SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE 0 END) as total_income, SUM(CASE WHEN transaction_type = 'expense' THEN amount ELSE 0 END) as total_expenses, SUM(CASE WHEN transaction_type = 'income' THEN amount ELSE -amount END) as net_income, COUNT(*) as transaction_count FROM transactions WHERE tenant_id = {{tenant_id}} AND created_at >= {{date_range}} GROUP BY month ORDER BY month DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["total_income", "total_expenses", "net_income"], "type": "currency"}
+        ]
+      },
+      "row": 24,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 4
+    },
+    {
+      "id": 8,
+      "name": "Top Expense Categories",
+      "description": "Horizontal bar chart of top expense categories",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT ec.name as category, SUM(t.amount) as total, COUNT(t.id) as transaction_count FROM transactions t JOIN expense_categories ec ON t.category_id = ec.id WHERE t.tenant_id = {{tenant_id}} AND t.transaction_type = 'expense' AND t.created_at >= {{date_range}} GROUP BY ec.name ORDER BY total DESC LIMIT 10"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["category"],
+        "graph.metrics": ["total"],
+        "graph.colors": ["#FF5722"]
+      },
+      "row": 28,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 9,
+      "name": "Payables Summary",
+      "description": "Summary of outstanding payables",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT SUM(amount_due) as total_payables FROM payables WHERE tenant_id = {{tenant_id}} AND status = 'pending'"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "total_payables",
+        "number_style": "currency"
+      },
+      "row": 28,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 3
+    },
+    {
+      "id": 10,
+      "name": "Receivables Summary",
+      "description": "Summary of outstanding receivables",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT SUM(amount_due) as total_receivables FROM receivables WHERE tenant_id = {{tenant_id}} AND status = 'pending'"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "total_receivables",
+        "number_style": "currency"
+      },
+      "row": 31,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 3
+    }
+  ],
+  "layout": {
+    "type": "grid",
+    "columns": 12
+  }
+}

@@ -1,0 +1,274 @@
+# Alertmanager Configuration
+# Routes alerts to appropriate receivers based on labels
+
+global:
+  # SMTP configuration for email alerts
+  smtp_smarthost: '${SMTP_HOST}:${SMTP_PORT}'
+  smtp_from: 'alerts@smartbiz.com'
+  smtp_auth_username: '${SMTP_USER}'
+  smtp_auth_password: '${SMTP_PASSWORD}'
+  smtp_require_tls: true
+
+  # Slack configuration
+  slack_api_url: '${SLACK_WEBHOOK_URL}'
+
+  # Default resolve timeout
+  resolve_timeout: 5m
+
+# Templates
+templates:
+  - '/etc/alertmanager/templates/*.tmpl'
+
+# Inhibition rules - prevent certain alerts when others are firing
+inhibit_rules:
+  # Don't warn about high connections if pool is exhausted
+  - source_matchers:
+      - severity="critical"
+      - alertname="PostgreSQLConnectionExhaustion"
+    target_matchers:
+      - severity="warning"
+      - alertname="PostgreSQLHighConnections"
+    equal: ['instance']
+
+  # Don't warn about slow API if endpoint is down
+  - source_matchers:
+      - severity="critical"
+      - alertname="APIEndpointDown"
+    target_matchers:
+      - severity="warning"
+      - alertname="APIResponseTimeWarning"
+    equal: ['endpoint']
+
+  # Don't warn about elevated errors if critical error rate
+  - source_matchers:
+      - severity="critical"
+      - alertname="HighErrorRate"
+    target_matchers:
+      - severity="warning"
+      - alertname="ElevatedErrorRate"
+    equal: ['service']
+
+  # Don't send individual tenant warnings if system-wide issue
+  - source_matchers:
+      - severity="critical"
+      - category="api"
+    target_matchers:
+      - severity="warning"
+      - category="business"
+    equal: []
+
+# Route tree
+route:
+  # Default receiver
+  receiver: 'default-receiver'
+
+  # Group alerts by these labels
+  group_by: ['alertname', 'severity', 'category']
+
+  # Wait time before sending initial notification
+  group_wait: 30s
+
+  # Wait time before sending updated notification
+  group_interval: 5m
+
+  # Wait time before resending notification
+  repeat_interval: 4h
+
+  # Child routes
+  routes:
+    # Critical alerts - immediate notification
+    - matchers:
+        - severity="critical"
+      receiver: 'critical-alerts'
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 1h
+      continue: true
+
+    # Security alerts - immediate notification to security team
+    - matchers:
+        - category="security"
+      receiver: 'security-alerts'
+      group_wait: 10s
+      group_interval: 1m
+      repeat_interval: 30m
+
+    # Database alerts - notify DBA team
+    - matchers:
+        - category="database"
+      receiver: 'database-alerts'
+      group_by: ['alertname', 'instance']
+      group_wait: 1m
+      repeat_interval: 2h
+
+    # API alerts - notify platform team
+    - matchers:
+        - category="api"
+      receiver: 'platform-alerts'
+      group_by: ['alertname', 'endpoint']
+      group_wait: 30s
+      repeat_interval: 1h
+
+    # Business alerts - notify operations team
+    - matchers:
+        - category="business"
+      receiver: 'business-alerts'
+      group_by: ['alertname', 'tenant_id']
+      group_wait: 5m
+      repeat_interval: 4h
+
+    # Revenue-impacting alerts - immediate notification
+    - matchers:
+        - impact="revenue"
+        - severity=~"critical|warning"
+      receiver: 'revenue-alerts'
+      group_wait: 1m
+      repeat_interval: 1h
+
+    # Tenant-specific alerts
+    - matchers:
+        - tenant_id!=""
+      receiver: 'tenant-alerts'
+      group_by: ['tenant_id', 'alertname']
+      routes:
+        - matchers:
+            - severity="critical"
+          receiver: 'tenant-critical-alerts'
+          group_wait: 30s
+
+    # All-hands alerts (critical system issues)
+    - matchers:
+        - impact="all_users"
+      receiver: 'all-hands-alerts'
+      group_wait: 10s
+      repeat_interval: 30m
+
+# Receivers
+receivers:
+  # Default receiver
+  - name: 'default-receiver'
+    slack_configs:
+      - channel: '#alerts-general'
+        send_resolved: true
+        title: '{{ .Status | toUpper }}: {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}
+          *Alert:* {{ .Labels.alertname }}
+          *Severity:* {{ .Labels.severity }}
+          *Description:* {{ .Annotations.description }}
+          *Details:*
+          {{ range .Labels.SortedPairs }}  • *{{ .Name }}:* {{ .Value }}
+          {{ end }}
+          {{ end }}
+
+  # Critical alerts - multi-channel notification
+  - name: 'critical-alerts'
+    slack_configs:
+      - channel: '#alerts-critical'
+        send_resolved: true
+        color: '{{ if eq .Status "firing" }}danger{{ else }}good{{ end }}'
+        title: 'CRITICAL: {{ .CommonLabels.alertname }}'
+        text: >-
+          {{ range .Alerts }}
+          *Description:* {{ .Annotations.description }}
+          *Runbook:* {{ .Annotations.runbook_url }}
+          {{ end }}
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_CRITICAL_KEY}'
+        severity: critical
+        description: '{{ .CommonLabels.alertname }}'
+        details:
+          firing: '{{ template "pagerduty.default.instances" .Alerts.Firing }}'
+          resolved: '{{ template "pagerduty.default.instances" .Alerts.Resolved }}'
+          num_firing: '{{ .Alerts.Firing | len }}'
+          num_resolved: '{{ .Alerts.Resolved | len }}'
+
+  # Security alerts
+  - name: 'security-alerts'
+    slack_configs:
+      - channel: '#security-alerts'
+        send_resolved: true
+        color: 'danger'
+        title: 'SECURITY: {{ .CommonLabels.alertname }}'
+    email_configs:
+      - to: 'security@smartbiz.com'
+        send_resolved: true
+        headers:
+          Subject: '[SECURITY] {{ .CommonLabels.alertname }} - {{ .Status | toUpper }}'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_SECURITY_KEY}'
+        severity: warning
+        description: 'Security Alert: {{ .CommonLabels.alertname }}'
+
+  # Database alerts
+  - name: 'database-alerts'
+    slack_configs:
+      - channel: '#dba-alerts'
+        send_resolved: true
+        title: 'DATABASE: {{ .CommonLabels.alertname }}'
+    email_configs:
+      - to: 'dba@smartbiz.com'
+        send_resolved: true
+
+  # Platform/API alerts
+  - name: 'platform-alerts'
+    slack_configs:
+      - channel: '#platform-alerts'
+        send_resolved: true
+        title: 'PLATFORM: {{ .CommonLabels.alertname }}'
+
+  # Business alerts
+  - name: 'business-alerts'
+    slack_configs:
+      - channel: '#ops-alerts'
+        send_resolved: true
+        title: 'BUSINESS: {{ .CommonLabels.alertname }}'
+
+  # Revenue alerts
+  - name: 'revenue-alerts'
+    slack_configs:
+      - channel: '#revenue-alerts'
+        send_resolved: true
+        color: 'danger'
+        title: 'REVENUE IMPACT: {{ .CommonLabels.alertname }}'
+    email_configs:
+      - to: 'revenue@smartbiz.com'
+        send_resolved: true
+        headers:
+          Subject: '[REVENUE IMPACT] {{ .CommonLabels.alertname }}'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_REVENUE_KEY}'
+        severity: warning
+
+  # Tenant alerts
+  - name: 'tenant-alerts'
+    slack_configs:
+      - channel: '#tenant-alerts'
+        send_resolved: true
+        title: 'TENANT {{ .CommonLabels.tenant_name }}: {{ .CommonLabels.alertname }}'
+
+  # Tenant critical alerts
+  - name: 'tenant-critical-alerts'
+    slack_configs:
+      - channel: '#tenant-critical'
+        send_resolved: true
+        color: 'danger'
+    email_configs:
+      - to: '{{ .CommonLabels.tenant_email }}'
+        send_resolved: true
+
+  # All-hands alerts
+  - name: 'all-hands-alerts'
+    slack_configs:
+      - channel: '#all-alerts'
+        send_resolved: true
+        color: 'danger'
+        title: 'ALL SYSTEMS: {{ .CommonLabels.alertname }}'
+    pagerduty_configs:
+      - service_key: '${PAGERDUTY_ALL_HANDS_KEY}'
+        severity: critical
+    email_configs:
+      - to: 'engineering@smartbiz.com'
+        send_resolved: true
+        headers:
+          Subject: '[ALL HANDS] {{ .CommonLabels.alertname }} - {{ .Status | toUpper }}'

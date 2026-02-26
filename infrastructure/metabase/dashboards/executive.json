@@ -1,0 +1,285 @@
+{
+  "name": "Executive Summary",
+  "description": "High-level KPI dashboard for executive decision-making",
+  "parameters": [
+    {
+      "id": "tenant_id",
+      "name": "Tenant ID",
+      "type": "category",
+      "required": true
+    },
+    {
+      "id": "period",
+      "name": "Comparison Period",
+      "type": "category",
+      "values": ["vs_last_week", "vs_last_month", "vs_last_quarter", "vs_last_year"],
+      "default": "vs_last_month"
+    }
+  ],
+  "cards": [
+    {
+      "id": 1,
+      "name": "Total Revenue",
+      "description": "Current period total revenue with trend indicator",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT SUM(total_amount) as revenue FROM sales WHERE tenant_id = {{tenant_id}} AND created_at >= DATE_TRUNC('month', CURRENT_DATE)"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "revenue",
+        "number_style": "currency",
+        "scalar.comparison": {
+          "enabled": true,
+          "period": "{{period}}"
+        }
+      },
+      "row": 0,
+      "col": 0,
+      "sizeX": 3,
+      "sizeY": 4
+    },
+    {
+      "id": 2,
+      "name": "Gross Profit",
+      "description": "Current period gross profit margin",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT SUM(s.total_amount) - SUM(si.quantity * p.cost_price) as gross_profit, ROUND(100.0 * (SUM(s.total_amount) - SUM(si.quantity * p.cost_price)) / NULLIF(SUM(s.total_amount), 0), 1) as margin_pct FROM sales s JOIN sale_items si ON s.id = si.sale_id JOIN products p ON si.product_id = p.id WHERE s.tenant_id = {{tenant_id}} AND s.created_at >= DATE_TRUNC('month', CURRENT_DATE)"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "gross_profit",
+        "number_style": "currency"
+      },
+      "row": 0,
+      "col": 3,
+      "sizeX": 3,
+      "sizeY": 4
+    },
+    {
+      "id": 3,
+      "name": "Active Customers",
+      "description": "Number of customers with purchases this period",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT COUNT(DISTINCT customer_id) as active_customers FROM sales WHERE tenant_id = {{tenant_id}} AND customer_id IS NOT NULL AND created_at >= DATE_TRUNC('month', CURRENT_DATE)"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "active_customers",
+        "number_style": "bold"
+      },
+      "row": 0,
+      "col": 6,
+      "sizeX": 3,
+      "sizeY": 4
+    },
+    {
+      "id": 4,
+      "name": "Inventory Health Score",
+      "description": "Overall inventory health percentage",
+      "display": "gauge",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT ROUND(100.0 * COUNT(CASE WHEN quantity > reorder_point THEN 1 END) / NULLIF(COUNT(*), 0), 0) as health_score FROM inventory WHERE tenant_id = {{tenant_id}}"
+        }
+      },
+      "visualization_settings": {
+        "gauge.segments": [
+          {"min": 0, "max": 40, "color": "#F44336", "label": "Critical"},
+          {"min": 40, "max": 70, "color": "#FF9800", "label": "Warning"},
+          {"min": 70, "max": 100, "color": "#4CAF50", "label": "Healthy"}
+        ]
+      },
+      "row": 0,
+      "col": 9,
+      "sizeX": 3,
+      "sizeY": 4
+    },
+    {
+      "id": 5,
+      "name": "Revenue Trend",
+      "description": "Daily revenue trend with comparison to previous period",
+      "display": "line",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "WITH current_period AS (SELECT DATE_TRUNC('day', created_at) as date, SUM(total_amount) as revenue FROM sales WHERE tenant_id = {{tenant_id}} AND created_at >= DATE_TRUNC('month', CURRENT_DATE) GROUP BY date), previous_period AS (SELECT DATE_TRUNC('day', created_at) as date, SUM(total_amount) as revenue FROM sales WHERE tenant_id = {{tenant_id}} AND created_at >= DATE_TRUNC('month', CURRENT_DATE) - INTERVAL '1 month' AND created_at < DATE_TRUNC('month', CURRENT_DATE) GROUP BY date) SELECT c.date, c.revenue as current_revenue, p.revenue as previous_revenue FROM current_period c LEFT JOIN previous_period p ON EXTRACT(DAY FROM c.date) = EXTRACT(DAY FROM p.date) ORDER BY c.date"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["date"],
+        "graph.metrics": ["current_revenue", "previous_revenue"],
+        "graph.colors": {"current_revenue": "#2196F3", "previous_revenue": "#BDBDBD"}
+      },
+      "row": 4,
+      "col": 0,
+      "sizeX": 8,
+      "sizeY": 6
+    },
+    {
+      "id": 6,
+      "name": "Top 5 Products by Revenue",
+      "description": "Quick view of best performing products",
+      "display": "row",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT p.name, SUM(si.total_price) as revenue FROM sale_items si JOIN products p ON si.product_id = p.id JOIN sales s ON si.sale_id = s.id WHERE s.tenant_id = {{tenant_id}} AND s.created_at >= DATE_TRUNC('month', CURRENT_DATE) GROUP BY p.name ORDER BY revenue DESC LIMIT 5"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["name"],
+        "graph.metrics": ["revenue"]
+      },
+      "row": 4,
+      "col": 8,
+      "sizeX": 4,
+      "sizeY": 6
+    },
+    {
+      "id": 7,
+      "name": "Cash Position",
+      "description": "Summary of cash and bank balances",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT a.name as account, a.account_type, a.current_balance FROM accounts a WHERE a.tenant_id = {{tenant_id}} AND a.account_type IN ('cash', 'bank') ORDER BY a.current_balance DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["current_balance"], "type": "currency"}
+        ]
+      },
+      "row": 10,
+      "col": 0,
+      "sizeX": 4,
+      "sizeY": 4
+    },
+    {
+      "id": 8,
+      "name": "Receivables vs Payables",
+      "description": "Comparison of outstanding receivables and payables",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT 'Receivables' as type, SUM(amount_due) as amount FROM receivables WHERE tenant_id = {{tenant_id}} AND status = 'pending' UNION ALL SELECT 'Payables' as type, SUM(amount_due) as amount FROM payables WHERE tenant_id = {{tenant_id}} AND status = 'pending'"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["type"],
+        "graph.metrics": ["amount"],
+        "graph.colors": {"Receivables": "#4CAF50", "Payables": "#F44336"}
+      },
+      "row": 10,
+      "col": 4,
+      "sizeX": 4,
+      "sizeY": 4
+    },
+    {
+      "id": 9,
+      "name": "Sales Target Progress",
+      "description": "Progress towards monthly sales target",
+      "display": "progress",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT SUM(s.total_amount) as current, st.monthly_target as target, ROUND(100.0 * SUM(s.total_amount) / NULLIF(st.monthly_target, 0), 1) as progress_pct FROM sales s CROSS JOIN sales_targets st WHERE s.tenant_id = {{tenant_id}} AND st.tenant_id = {{tenant_id}} AND s.created_at >= DATE_TRUNC('month', CURRENT_DATE) GROUP BY st.monthly_target"
+        }
+      },
+      "visualization_settings": {
+        "progress.color": "#4CAF50"
+      },
+      "row": 10,
+      "col": 8,
+      "sizeX": 4,
+      "sizeY": 4
+    },
+    {
+      "id": 10,
+      "name": "Alerts Summary",
+      "description": "Critical alerts requiring attention",
+      "display": "list",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT 'Low Stock: ' || p.name as alert, 'inventory' as category FROM inventory i JOIN products p ON i.product_id = p.id WHERE i.tenant_id = {{tenant_id}} AND i.quantity <= i.reorder_point LIMIT 5"
+        }
+      },
+      "visualization_settings": {},
+      "row": 14,
+      "col": 0,
+      "sizeX": 4,
+      "sizeY": 4
+    },
+    {
+      "id": 11,
+      "name": "Recent Large Transactions",
+      "description": "Latest high-value transactions",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT s.created_at as date, COALESCE(c.name, 'Walk-in') as customer, s.total_amount, s.payment_method FROM sales s LEFT JOIN customers c ON s.customer_id = c.id WHERE s.tenant_id = {{tenant_id}} ORDER BY s.total_amount DESC LIMIT 10"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["total_amount"], "type": "currency"}
+        ]
+      },
+      "row": 14,
+      "col": 4,
+      "sizeX": 4,
+      "sizeY": 4
+    },
+    {
+      "id": 12,
+      "name": "Weekly Comparison",
+      "description": "This week vs last week key metrics",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "WITH this_week AS (SELECT COUNT(*) as sales, SUM(total_amount) as revenue, COUNT(DISTINCT customer_id) as customers FROM sales WHERE tenant_id = {{tenant_id}} AND created_at >= DATE_TRUNC('week', CURRENT_DATE)), last_week AS (SELECT COUNT(*) as sales, SUM(total_amount) as revenue, COUNT(DISTINCT customer_id) as customers FROM sales WHERE tenant_id = {{tenant_id}} AND created_at >= DATE_TRUNC('week', CURRENT_DATE) - INTERVAL '1 week' AND created_at < DATE_TRUNC('week', CURRENT_DATE)) SELECT 'This Week' as period, sales, revenue, customers FROM this_week UNION ALL SELECT 'Last Week' as period, sales, revenue, customers FROM last_week"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["revenue"], "type": "currency"}
+        ]
+      },
+      "row": 14,
+      "col": 8,
+      "sizeX": 4,
+      "sizeY": 4
+    }
+  ],
+  "layout": {
+    "type": "grid",
+    "columns": 12
+  }
+}

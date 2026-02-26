@@ -1,0 +1,356 @@
+# Business Metric Alerting Rules
+# Prometheus alert rules for business KPI monitoring
+
+groups:
+  - name: business_sales_alerts
+    interval: 1m
+    rules:
+      # Sales Volume Alerts
+      - alert: LowSalesVolume
+        expr: |
+          sum(increase(sales_total[1h])) < 10
+        for: 2h
+        labels:
+          severity: warning
+          category: business
+          impact: revenue
+        annotations:
+          summary: "Unusually low sales volume"
+          description: |
+            Only {{ $value }} sales in the last hour.
+            This is below normal business hours threshold.
+            Verify systems are operational.
+
+      - alert: ZeroSalesVolume
+        expr: |
+          sum(increase(sales_total[1h])) == 0
+        for: 30m
+        labels:
+          severity: critical
+          category: business
+          impact: revenue
+        annotations:
+          summary: "No sales recorded in the last hour"
+          description: |
+            Zero sales in the last hour during business hours.
+            This may indicate a critical system issue affecting sales.
+
+      # Sales Processing Errors
+      - alert: SalesProcessingErrors
+        expr: |
+          rate(sales_errors_total[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: critical
+          category: business
+          impact: revenue
+        annotations:
+          summary: "Sales processing errors detected"
+          description: |
+            Sales error rate is {{ $value }}/second.
+            Customers may be unable to complete purchases.
+            Immediate investigation required.
+
+      # Payment Gateway Issues
+      - alert: PaymentGatewayLatency
+        expr: |
+          histogram_quantile(0.95, rate(payment_gateway_duration_seconds_bucket[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: business
+          impact: revenue
+        annotations:
+          summary: "Payment gateway latency high"
+          description: |
+            Payment gateway 95th percentile latency is {{ $value }}s.
+            This may cause customer checkout abandonment.
+
+      - alert: PaymentGatewayFailures
+        expr: |
+          rate(payment_gateway_failures_total[5m]) > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          category: business
+          impact: revenue
+        annotations:
+          summary: "Payment gateway failures detected"
+          description: |
+            Payment gateway failure rate is {{ $value }}/second.
+            Revenue is being impacted. Investigate immediately.
+
+      # Average Transaction Value
+      - alert: LowAverageTransactionValue
+        expr: |
+          sum(sales_amount_total) / sum(sales_count_total) < 10
+        for: 1h
+        labels:
+          severity: info
+          category: business
+        annotations:
+          summary: "Average transaction value is low"
+          description: |
+            Average transaction value is ${{ $value }}.
+            Consider promotional campaigns for upselling.
+
+  - name: business_inventory_alerts
+    interval: 5m
+    rules:
+      # Stock Alerts
+      - alert: LowStockLevel
+        expr: |
+          product_stock_quantity < product_reorder_level
+        for: 1h
+        labels:
+          severity: warning
+          category: business
+          impact: operations
+        annotations:
+          summary: "Low stock level for {{ $labels.product_name }}"
+          description: |
+            Product {{ $labels.product_name }} (SKU: {{ $labels.sku }}) has {{ $value }} units.
+            Below reorder level of {{ $labels.reorder_level }}.
+            Consider restocking.
+
+      - alert: OutOfStock
+        expr: |
+          product_stock_quantity == 0
+        for: 10m
+        labels:
+          severity: critical
+          category: business
+          impact: revenue
+        annotations:
+          summary: "Product out of stock: {{ $labels.product_name }}"
+          description: |
+            Product {{ $labels.product_name }} (SKU: {{ $labels.sku }}) is out of stock.
+            Sales are being lost. Restock immediately.
+
+      - alert: OverstockAlert
+        expr: |
+          product_stock_quantity > product_max_stock_level * 1.5
+        for: 24h
+        labels:
+          severity: info
+          category: business
+          impact: operations
+        annotations:
+          summary: "Overstock detected for {{ $labels.product_name }}"
+          description: |
+            Product {{ $labels.product_name }} has {{ $value }} units.
+            Above maximum stock level. Consider promotional sales.
+
+      # Inventory Discrepancy
+      - alert: InventoryDiscrepancy
+        expr: |
+          abs(product_stock_quantity - product_expected_quantity) / product_expected_quantity > 0.05
+        for: 1h
+        labels:
+          severity: warning
+          category: business
+          impact: operations
+        annotations:
+          summary: "Inventory discrepancy detected"
+          description: |
+            Stock count discrepancy of {{ $value | humanizePercentage }} for {{ $labels.product_name }}.
+            Physical count does not match system records.
+
+  - name: business_user_activity_alerts
+    interval: 5m
+    rules:
+      # Active Users
+      - alert: LowActiveUsers
+        expr: |
+          sum(active_users) < 10
+        for: 30m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Unusually low active user count"
+          description: |
+            Only {{ $value }} active users currently.
+            This may indicate system issues or non-business hours.
+
+      # User Session Duration
+      - alert: ShortSessionDuration
+        expr: |
+          histogram_quantile(0.5, rate(session_duration_seconds_bucket[1h])) < 60
+        for: 1h
+        labels:
+          severity: info
+          category: business
+        annotations:
+          summary: "Short user session durations"
+          description: |
+            Median session duration is {{ $value }}s.
+            Users may not be finding what they need quickly.
+
+      # Failed Login Attempts
+      - alert: HighFailedLogins
+        expr: |
+          rate(failed_login_attempts_total[5m]) > 5
+        for: 10m
+        labels:
+          severity: warning
+          category: business
+          impact: security
+        annotations:
+          summary: "High rate of failed login attempts"
+          description: |
+            Failed login rate is {{ $value }}/second.
+            This may indicate a credential stuffing attack.
+
+  - name: business_tenant_alerts
+    interval: 5m
+    rules:
+      # Tenant Health
+      - alert: TenantDatabaseHighUsage
+        expr: |
+          tenant_database_usage_ratio > 0.8
+        for: 30m
+        labels:
+          severity: warning
+          category: business
+          tenant_id: "{{ $labels.tenant_id }}"
+        annotations:
+          summary: "Tenant {{ $labels.tenant_name }} approaching database limit"
+          description: |
+            Tenant {{ $labels.tenant_name }} is using {{ $value | humanizePercentage }}
+            of their allocated database capacity.
+            Consider plan upgrade or cleanup.
+
+      - alert: TenantAPILimitExceeded
+        expr: |
+          rate(tenant_api_limit_exceeded_total[1h]) > 1
+        for: 15m
+        labels:
+          severity: warning
+          category: business
+          tenant_id: "{{ $labels.tenant_id }}"
+        annotations:
+          summary: "Tenant {{ $labels.tenant_name }} exceeding API limits"
+          description: |
+            Tenant {{ $labels.tenant_name }} is frequently exceeding API rate limits.
+            They may need to upgrade their plan.
+
+      - alert: TenantSubscriptionExpiring
+        expr: |
+          tenant_subscription_expiry_timestamp - time() < 86400 * 7
+        for: 1h
+        labels:
+          severity: info
+          category: business
+          tenant_id: "{{ $labels.tenant_id }}"
+        annotations:
+          summary: "Tenant {{ $labels.tenant_name }} subscription expiring"
+          description: |
+            Tenant {{ $labels.tenant_name }} subscription expires in less than 7 days.
+            Contact for renewal.
+
+      - alert: TenantSubscriptionExpired
+        expr: |
+          tenant_subscription_expiry_timestamp - time() < 0
+        for: 5m
+        labels:
+          severity: warning
+          category: business
+          tenant_id: "{{ $labels.tenant_id }}"
+        annotations:
+          summary: "Tenant {{ $labels.tenant_name }} subscription expired"
+          description: |
+            Tenant {{ $labels.tenant_name }} subscription has expired.
+            Service may be suspended.
+
+  - name: business_revenue_alerts
+    interval: 1h
+    rules:
+      # Daily Revenue Targets
+      - alert: RevenueBelowTarget
+        expr: |
+          sum(increase(revenue_total[24h])) < daily_revenue_target * 0.7
+        for: 18h
+        labels:
+          severity: warning
+          category: business
+          impact: revenue
+        annotations:
+          summary: "Daily revenue below 70% of target"
+          description: |
+            Revenue today is {{ $value | humanize }} compared to target of {{ $labels.target }}.
+            May need promotional activity.
+
+      # Monthly Recurring Revenue
+      - alert: MRRDecline
+        expr: |
+          delta(monthly_recurring_revenue_total[24h]) < -100
+        for: 1h
+        labels:
+          severity: warning
+          category: business
+          impact: revenue
+        annotations:
+          summary: "MRR declining significantly"
+          description: |
+            MRR has decreased by ${{ $value }} in the last 24 hours.
+            Investigate churn and take retention action.
+
+      # Customer Acquisition
+      - alert: LowCustomerAcquisition
+        expr: |
+          sum(increase(new_customers_total[24h])) < 5
+        for: 24h
+        labels:
+          severity: info
+          category: business
+        annotations:
+          summary: "Low new customer acquisition"
+          description: |
+            Only {{ $value }} new customers in the last 24 hours.
+            Consider marketing campaigns.
+
+  - name: business_operational_alerts
+    interval: 5m
+    rules:
+      # Report Generation
+      - alert: ReportGenerationFailure
+        expr: |
+          rate(report_generation_failures_total[5m]) > 0
+        for: 5m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Report generation failures detected"
+          description: |
+            Report generation is failing. Check error logs and
+            verify data sources are available.
+
+      # Data Export
+      - alert: DataExportStuck
+        expr: |
+          data_export_in_progress_seconds > 3600
+        for: 5m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Data export stuck for {{ $labels.export_type }}"
+          description: |
+            Data export has been running for {{ $value }}s.
+            May need to cancel and retry.
+
+      # Sync Issues
+      - alert: DataSyncLag
+        expr: |
+          data_sync_lag_seconds > 300
+        for: 10m
+        labels:
+          severity: warning
+          category: business
+        annotations:
+          summary: "Data synchronization lag detected"
+          description: |
+            Data sync is {{ $value }}s behind.
+            Real-time reports may be stale.

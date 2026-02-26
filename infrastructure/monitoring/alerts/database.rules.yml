@@ -1,0 +1,336 @@
+# Database Performance Alerting Rules
+# Prometheus alert rules for database monitoring
+
+groups:
+  - name: database_health_alerts
+    interval: 30s
+    rules:
+      # PostgreSQL Connection Pool Alerts
+      - alert: PostgreSQLHighConnections
+        expr: |
+          pg_stat_activity_count / pg_settings_max_connections > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "PostgreSQL connection pool nearing capacity"
+          description: |
+            PostgreSQL is using {{ $value | humanizePercentage }} of available connections.
+            Consider increasing max_connections or investigating connection leaks.
+
+      - alert: PostgreSQLConnectionExhaustion
+        expr: |
+          pg_stat_activity_count / pg_settings_max_connections > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "PostgreSQL connection pool exhausted"
+          description: |
+            PostgreSQL is using {{ $value | humanizePercentage }} of available connections.
+            New connections may be rejected. Immediate action required.
+
+      # PostgreSQL Replication Lag
+      - alert: PostgreSQLReplicationLag
+        expr: |
+          pg_replication_lag_seconds > 30
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "PostgreSQL replication lag detected"
+          description: |
+            Replication lag is {{ $value }}s. This may affect read replicas
+            and disaster recovery capabilities.
+
+      - alert: PostgreSQLReplicationLagCritical
+        expr: |
+          pg_replication_lag_seconds > 300
+        for: 5m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "Critical PostgreSQL replication lag"
+          description: |
+            Replication lag is {{ $value }}s. Significant data inconsistency
+            risk between primary and replicas.
+
+      # PostgreSQL Deadlocks
+      - alert: PostgreSQLDeadlocks
+        expr: |
+          rate(pg_stat_database_deadlocks[5m]) > 0.1
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "PostgreSQL deadlocks detected"
+          description: |
+            Deadlock rate is {{ $value }}/second. Review query patterns
+            and consider transaction optimization.
+
+      # PostgreSQL Cache Hit Ratio
+      - alert: PostgreSQLLowCacheHitRatio
+        expr: |
+          rate(pg_stat_database_blks_hit[5m])
+          /
+          (rate(pg_stat_database_blks_hit[5m]) + rate(pg_stat_database_blks_read[5m]))
+          < 0.9
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "PostgreSQL cache hit ratio is low"
+          description: |
+            Cache hit ratio is {{ $value | humanizePercentage }}. Consider
+            increasing shared_buffers or optimizing queries.
+
+      # PostgreSQL Table Bloat
+      - alert: PostgreSQLTableBloat
+        expr: |
+          pg_table_bloat_ratio > 0.3
+        for: 1h
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "PostgreSQL table bloat detected on {{ $labels.table }}"
+          description: |
+            Table {{ $labels.table }} has {{ $value | humanizePercentage }} bloat.
+            Consider running VACUUM FULL or pg_repack.
+
+      # PostgreSQL Long Running Transactions
+      - alert: PostgreSQLLongRunningTransaction
+        expr: |
+          pg_stat_activity_max_tx_duration > 300
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Long running transaction detected"
+          description: |
+            A transaction has been running for {{ $value }}s.
+            Long transactions can block vacuum and increase bloat.
+
+      # PostgreSQL Disk Space
+      - alert: PostgreSQLDiskSpaceWarning
+        expr: |
+          pg_database_size_bytes / node_filesystem_size_bytes{mountpoint="/var/lib/postgresql"} > 0.8
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "PostgreSQL disk space usage high"
+          description: |
+            Database is using {{ $value | humanizePercentage }} of available disk space.
+            Consider cleanup or storage expansion.
+
+      - alert: PostgreSQLDiskSpaceCritical
+        expr: |
+          pg_database_size_bytes / node_filesystem_size_bytes{mountpoint="/var/lib/postgresql"} > 0.9
+        for: 5m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "PostgreSQL disk space critical"
+          description: |
+            Database is using {{ $value | humanizePercentage }} of available disk space.
+            Immediate action required to prevent database failure.
+
+      # PostgreSQL Slow Queries
+      - alert: PostgreSQLSlowQueries
+        expr: |
+          rate(pg_stat_statements_mean_exec_time_seconds[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Slow queries detected in PostgreSQL"
+          description: |
+            Average query execution time is {{ $value }}s.
+            Review pg_stat_statements for optimization opportunities.
+
+      # PostgreSQL Lock Wait
+      - alert: PostgreSQLLockWait
+        expr: |
+          rate(pg_locks_wait_count[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "High lock wait count in PostgreSQL"
+          description: |
+            Lock wait rate is {{ $value }}/second.
+            Investigate blocking queries and optimize transactions.
+
+  - name: redis_health_alerts
+    interval: 30s
+    rules:
+      # Redis Memory
+      - alert: RedisMemoryHigh
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Redis memory usage high"
+          description: |
+            Redis is using {{ $value | humanizePercentage }} of max memory.
+            Consider increasing memory or reviewing data retention.
+
+      - alert: RedisMemoryCritical
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes > 0.95
+        for: 2m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "Redis memory usage critical"
+          description: |
+            Redis is using {{ $value | humanizePercentage }} of max memory.
+            Evictions may occur. Immediate action required.
+
+      # Redis Connections
+      - alert: RedisConnectionsHigh
+        expr: |
+          redis_connected_clients / redis_config_maxclients > 0.8
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Redis connection count high"
+          description: |
+            Redis has {{ $value | humanizePercentage }} of max connections in use.
+            Consider increasing max clients or investigating connection leaks.
+
+      # Redis Replication
+      - alert: RedisReplicationBroken
+        expr: |
+          redis_replication_link_up == 0
+        for: 5m
+        labels:
+          severity: critical
+          category: database
+        annotations:
+          summary: "Redis replication link broken"
+          description: |
+            Redis replication link is down. Data may not be replicated to slaves.
+            Immediate investigation required.
+
+      # Redis Evictions
+      - alert: RedisEvictions
+        expr: |
+          rate(redis_evicted_keys_total[5m]) > 100
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Redis key evictions occurring"
+          description: |
+            Redis is evicting {{ $value }} keys/second.
+            Consider increasing memory or adjusting eviction policy.
+
+      # Redis Blocked Clients
+      - alert: RedisBlockedClients
+        expr: |
+          redis_blocked_clients > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Redis has blocked clients"
+          description: |
+            Redis has {{ $value }} blocked clients waiting on blocking operations.
+            This may indicate slow operations.
+
+      # Redis Hit Rate
+      - alert: RedisLowHitRate
+        expr: |
+          rate(redis_keyspace_hits_total[5m])
+          /
+          (rate(redis_keyspace_hits_total[5m]) + rate(redis_keyspace_misses_total[5m]))
+          < 0.8
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Redis cache hit rate is low"
+          description: |
+            Redis cache hit rate is {{ $value | humanizePercentage }}.
+            Review caching strategy and key expiration policies.
+
+      # Redis Slow Logs
+      - alert: RedisSlowLogs
+        expr: |
+          rate(redis_slowlog_length[5m]) > 1
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "Redis slow commands detected"
+          description: |
+            Redis slow log is growing at {{ $value }} entries/second.
+            Review slowlog for expensive commands.
+
+  - name: clickhouse_health_alerts
+    interval: 1m
+    rules:
+      # ClickHouse Parts
+      - alert: ClickHouseTooManyParts
+        expr: |
+          clickhouse_table_parts > 1000
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "ClickHouse table has too many parts"
+          description: |
+            Table {{ $labels.table }} has {{ $value }} parts.
+            Consider optimizing merge settings or increasing merges.
+
+      # ClickHouse Replication Queue
+      - alert: ClickHouseReplicationQueue
+        expr: |
+          clickhouse_replication_queue_entries > 1000
+        for: 5m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "ClickHouse replication queue growing"
+          description: |
+            Replication queue has {{ $value }} entries.
+            Check replication performance and network connectivity.
+
+      # ClickHouse Query Latency
+      - alert: ClickHouseSlowQueries
+        expr: |
+          histogram_quantile(0.95, rate(clickhouse_query_duration_seconds_bucket[5m])) > 10
+        for: 10m
+        labels:
+          severity: warning
+          category: database
+        annotations:
+          summary: "ClickHouse queries are slow"
+          description: |
+            95th percentile query duration is {{ $value }}s.
+            Review query patterns and consider optimization.

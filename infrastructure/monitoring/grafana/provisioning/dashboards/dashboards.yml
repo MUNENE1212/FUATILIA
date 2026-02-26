@@ -1,0 +1,15 @@
+# SmartBiz v2 Grafana Dashboard Provisioning
+
+apiVersion: 1
+
+providers:
+  - name: 'SmartBiz Dashboards'
+    orgId: 1
+    folder: 'SmartBiz'
+    folderUid: 'smartbiz'
+    type: file
+    disableDeletion: false
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: /etc/grafana/provisioning/dashboards/json

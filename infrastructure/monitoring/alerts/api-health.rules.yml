@@ -1,0 +1,283 @@
+# API Health Alerting Rules
+# Prometheus alert rules for API endpoint health monitoring
+
+groups:
+  - name: api_health_alerts
+    interval: 30s
+    rules:
+      # High Error Rate Alert
+      - alert: HighErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m])) by (service)
+          /
+          sum(rate(http_requests_total[5m])) by (service)
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          category: api
+        annotations:
+          summary: "High error rate detected for {{ $labels.service }}"
+          description: |
+            Service {{ $labels.service }} is experiencing a {{ $value | humanizePercentage }} error rate.
+            This exceeds the 5% threshold. Immediate investigation required.
+          runbook_url: "https://wiki.smartbiz.com/runbooks/high-error-rate"
+
+      # Elevated Error Rate Warning
+      - alert: ElevatedErrorRate
+        expr: |
+          sum(rate(http_requests_total{status=~"5.."}[5m])) by (service)
+          /
+          sum(rate(http_requests_total[5m])) by (service)
+          > 0.01
+        for: 10m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "Elevated error rate for {{ $labels.service }}"
+          description: |
+            Service {{ $labels.service }} has a {{ $value | humanizePercentage }} error rate.
+            Monitoring for potential issues.
+
+      # API Response Time Critical
+      - alert: APIResponseTimeCritical
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, endpoint))
+          > 5
+        for: 5m
+        labels:
+          severity: critical
+          category: api
+        annotations:
+          summary: "Critical API response time on {{ $labels.endpoint }}"
+          description: |
+            The 95th percentile response time for {{ $labels.endpoint }} is {{ $value }}s.
+            This exceeds the 5s threshold and indicates severe performance issues.
+          runbook_url: "https://wiki.smartbiz.com/runbooks/slow-api"
+
+      # API Response Time Warning
+      - alert: APIResponseTimeWarning
+        expr: |
+          histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket[5m])) by (le, endpoint))
+          > 2
+        for: 10m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "Slow API response time on {{ $labels.endpoint }}"
+          description: |
+            The 95th percentile response time for {{ $labels.endpoint }} is {{ $value }}s.
+            Consider optimizing this endpoint.
+
+      # API Availability Critical
+      - alert: APIAvailabilityCritical
+        expr: |
+          avg_over_time(up{job="api"}[5m]) < 0.9
+        for: 2m
+        labels:
+          severity: critical
+          category: api
+        annotations:
+          summary: "API service availability critical"
+          description: |
+            API service availability is at {{ $value | humanizePercentage }}.
+            This is below the 90% threshold. Immediate action required.
+
+      # API Availability Warning
+      - alert: APIAvailabilityWarning
+        expr: |
+          avg_over_time(up{job="api"}[5m]) < 0.95
+        for: 5m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "API service availability degraded"
+          description: |
+            API service availability is at {{ $value | humanizePercentage }}.
+            Investigate potential issues.
+
+      # High Request Rate
+      - alert: HighRequestRate
+        expr: |
+          sum(rate(http_requests_total[1m])) by (service) > 1000
+        for: 5m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "High request rate on {{ $labels.service }}"
+          description: |
+            Service {{ $labels.service }} is receiving {{ $value }} requests/second.
+            Verify this is expected traffic and auto-scaling is working.
+
+      # Rate Limit Exceeded
+      - alert: RateLimitExceeded
+        expr: |
+          sum(rate(rate_limit_exceeded_total[5m])) by (client_id) > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "Rate limit frequently exceeded for {{ $labels.client_id }}"
+          description: |
+            Client {{ $labels.client_id }} has exceeded rate limits {{ $value }} times/second.
+            May indicate abuse or misconfigured client.
+
+      # Authentication Failures Spike
+      - alert: AuthenticationFailuresSpike
+        expr: |
+          sum(rate(auth_failures_total[5m])) > 10
+        for: 5m
+        labels:
+          severity: warning
+          category: security
+        annotations:
+          summary: "Spike in authentication failures"
+          description: |
+            Authentication failures have spiked to {{ $value }}/second.
+            This may indicate a brute force attack or credential stuffing attempt.
+
+      # API Endpoint Down
+      - alert: APIEndpointDown
+        expr: |
+          up{job="api"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: api
+        annotations:
+          summary: "API endpoint {{ $labels.instance }} is down"
+          description: |
+            API endpoint {{ $labels.instance }} is not responding.
+            Immediate investigation required.
+
+      # SSL Certificate Expiring Soon
+      - alert: SSLCertificateExpiringSoon
+        expr: |
+          ssl_cert_expiry_timestamp - time() < 86400 * 14
+        for: 1h
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "SSL certificate expiring soon for {{ $labels.instance }}"
+          description: |
+            SSL certificate for {{ $labels.instance }} will expire in less than 14 days.
+            Renew the certificate to avoid service disruption.
+
+      # SSL Certificate Expired
+      - alert: SSLCertificateExpired
+        expr: |
+          ssl_cert_expiry_timestamp - time() < 0
+        for: 1m
+        labels:
+          severity: critical
+          category: api
+        annotations:
+          summary: "SSL certificate has expired for {{ $labels.instance }}"
+          description: |
+            SSL certificate for {{ $labels.instance }} has expired.
+            Immediate renewal required.
+
+      # Ingress Errors
+      - alert: IngressErrors
+        expr: |
+          sum(rate(nginx_ingress_controller_requests{status=~"5.."}[5m])) by (ingress)
+          /
+          sum(rate(nginx_ingress_controller_requests[5m])) by (ingress)
+          > 0.05
+        for: 5m
+        labels:
+          severity: critical
+          category: api
+        annotations:
+          summary: "High error rate on ingress {{ $labels.ingress }}"
+          description: |
+            Ingress {{ $labels.ingress }} has a {{ $value | humanizePercentage }} error rate.
+            Check backend service health.
+
+      # Request Queue Buildup
+      - alert: RequestQueueBuildup
+        expr: |
+          http_requests_in_progress > 100
+        for: 5m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "Request queue buildup detected"
+          description: |
+            There are {{ $value }} requests in progress.
+            This may indicate slow backend responses or insufficient capacity.
+
+      # Memory Usage High
+      - alert: APIMemoryHigh
+        expr: |
+          process_resident_memory_bytes{job="api"} / (1024 * 1024 * 1024) > 1.5
+        for: 10m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "High memory usage for API process"
+          description: |
+            API process is using {{ $value | humanize }}B of memory.
+            Consider increasing memory limits or investigating memory leaks.
+
+      # CPU Usage High
+      - alert: APICPUHigh
+        expr: |
+          rate(process_cpu_seconds_total{job="api"}[5m]) > 0.8
+        for: 10m
+        labels:
+          severity: warning
+          category: api
+        annotations:
+          summary: "High CPU usage for API process"
+          description: |
+            API process is using {{ $value | humanizePercentage }} CPU.
+            Consider scaling or optimizing CPU-intensive operations.
+
+  - name: api_endpoint_alerts
+    interval: 1m
+    rules:
+      # Critical endpoint specific alerts
+      - alert: AuthEndpointDown
+        expr: |
+          up{job="api", endpoint="auth"} == 0
+        for: 30s
+        labels:
+          severity: critical
+          category: api
+          impact: all_users
+        annotations:
+          summary: "Authentication endpoint is down"
+          description: "Users cannot authenticate. Immediate action required."
+
+      - alert: SalesEndpointDown
+        expr: |
+          up{job="api", endpoint="sales"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: api
+          impact: business
+        annotations:
+          summary: "Sales endpoint is down"
+          description: "Cannot process sales. Revenue impact likely."
+
+      - alert: InventoryEndpointDown
+        expr: |
+          up{job="api", endpoint="inventory"} == 0
+        for: 1m
+        labels:
+          severity: critical
+          category: api
+          impact: business
+        annotations:
+          summary: "Inventory endpoint is down"
+          description: "Inventory management unavailable. Operations impact."

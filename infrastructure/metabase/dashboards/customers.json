@@ -1,0 +1,271 @@
+{
+  "name": "Customer Analytics",
+  "description": "Customer behavior and retention analytics dashboard",
+  "parameters": [
+    {
+      "id": "date_range",
+      "name": "Date Range",
+      "type": "date/all-options",
+      "default": "past90days"
+    },
+    {
+      "id": "tenant_id",
+      "name": "Tenant ID",
+      "type": "category",
+      "required": true
+    },
+    {
+      "id": "customer_type",
+      "name": "Customer Type",
+      "type": "category",
+      "values": ["individual", "business"]
+    }
+  ],
+  "cards": [
+    {
+      "id": 1,
+      "name": "Customer Acquisition Trend",
+      "description": "Line chart showing new customer registrations over time",
+      "display": "line",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('week', created_at) as week, COUNT(*) as new_customers, SUM(COUNT(*)) OVER (ORDER BY DATE_TRUNC('week', created_at)) as cumulative_customers FROM customers WHERE tenant_id = {{tenant_id}} AND created_at >= {{date_range}} GROUP BY week ORDER BY week"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["week"],
+        "graph.metrics": ["new_customers", "cumulative_customers"],
+        "graph.colors": {"new_customers": "#2196F3", "cumulative_customers": "#9C27B0"}
+      },
+      "row": 0,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 2,
+      "name": "Top Customers by Revenue",
+      "description": "Bar chart of top 15 customers by total revenue",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT COALESCE(c.name, 'Walk-in') as customer_name, SUM(s.total_amount) as total_revenue, COUNT(s.id) as transaction_count, AVG(s.total_amount) as avg_transaction FROM sales s LEFT JOIN customers c ON s.customer_id = c.id WHERE s.tenant_id = {{tenant_id}} AND s.created_at >= {{date_range}} GROUP BY c.name ORDER BY total_revenue DESC LIMIT 15"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["customer_name"],
+        "graph.metrics": ["total_revenue"],
+        "graph.colors": ["#3F51B5"]
+      },
+      "row": 6,
+      "col": 0,
+      "sizeX": 8,
+      "sizeY": 6
+    },
+    {
+      "id": 3,
+      "name": "Total Active Customers",
+      "description": "Scalar showing number of customers with recent purchases",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT COUNT(DISTINCT customer_id) as active_customers FROM sales WHERE tenant_id = {{tenant_id}} AND customer_id IS NOT NULL AND created_at >= {{date_range}}"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "active_customers",
+        "number_style": "bold"
+      },
+      "row": 6,
+      "col": 8,
+      "sizeX": 4,
+      "sizeY": 3
+    },
+    {
+      "id": 4,
+      "name": "Average Customer Lifetime Value",
+      "description": "Scalar showing average CLV",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT AVG(customer_total) as avg_clv FROM (SELECT customer_id, SUM(total_amount) as customer_total FROM sales WHERE tenant_id = {{tenant_id}} AND customer_id IS NOT NULL GROUP BY customer_id) customer_totals"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "avg_clv",
+        "number_style": "currency"
+      },
+      "row": 9,
+      "col": 8,
+      "sizeX": 4,
+      "sizeY": 3
+    },
+    {
+      "id": 5,
+      "name": "Credit Status Distribution",
+      "description": "Pie chart showing customer credit status breakdown",
+      "display": "pie",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT credit_status, COUNT(*) as count FROM v_customer_metrics WHERE tenant_id = {{tenant_id}} GROUP BY credit_status"
+        }
+      },
+      "visualization_settings": {
+        "pie.show_legend": true,
+        "pie.show_percentage": true,
+        "pie.colors": {"good_standing": "#4CAF50", "watch": "#FF9800", "overdue": "#F44336", "no_credit": "#9E9E9E"}
+      },
+      "row": 12,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 6,
+      "name": "Customer Retention by Cohort",
+      "description": "Table showing customer retention rates by monthly cohorts",
+      "display": "pivot-table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "WITH cohorts AS (SELECT customer_id, DATE_TRUNC('month', MIN(created_at)) as cohort_month FROM sales WHERE tenant_id = {{tenant_id}} AND customer_id IS NOT NULL GROUP BY customer_id), activities AS (SELECT customer_id, DATE_TRUNC('month', created_at) as activity_month FROM sales WHERE tenant_id = {{tenant_id}} AND customer_id IS NOT NULL GROUP BY customer_id, activity_month) SELECT c.cohort_month, EXTRACT(YEAR FROM a.activity_month) * 12 + EXTRACT(MONTH FROM a.activity_month) - (EXTRACT(YEAR FROM c.cohort_month) * 12 + EXTRACT(MONTH FROM c.cohort_month)) as month_number, COUNT(DISTINCT a.customer_id) as retained_customers FROM cohorts c LEFT JOIN activities a ON c.customer_id = a.customer_id GROUP BY c.cohort_month, month_number ORDER BY c.cohort_month, month_number"
+        }
+      },
+      "visualization_settings": {
+        "pivot_table.column_split": {"rows": ["cohort_month"], "columns": ["month_number"], "values": ["retained_customers"]}
+      },
+      "row": 12,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 7,
+      "name": "Purchase Frequency Distribution",
+      "description": "Histogram showing how often customers purchase",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT CASE WHEN purchase_count = 1 THEN '1 purchase' WHEN purchase_count BETWEEN 2 AND 5 THEN '2-5 purchases' WHEN purchase_count BETWEEN 6 AND 10 THEN '6-10 purchases' WHEN purchase_count BETWEEN 11 AND 20 THEN '11-20 purchases' ELSE '20+ purchases' END as frequency_bucket, COUNT(*) as customer_count FROM (SELECT customer_id, COUNT(*) as purchase_count FROM sales WHERE tenant_id = {{tenant_id}} AND customer_id IS NOT NULL GROUP BY customer_id) customer_purchases GROUP BY frequency_bucket ORDER BY MIN(purchase_count)"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["frequency_bucket"],
+        "graph.metrics": ["customer_count"],
+        "graph.colors": ["#673AB7"]
+      },
+      "row": 18,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 8,
+      "name": "Customer Geographic Distribution",
+      "description": "Map showing customer distribution by region",
+      "display": "map",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT COALESCE(address->>'city', 'Unknown') as city, COUNT(*) as customer_count, SUM(total_revenue) as total_revenue FROM v_customer_metrics WHERE tenant_id = {{tenant_id}} GROUP BY city ORDER BY customer_count DESC"
+        }
+      },
+      "visualization_settings": {
+        "map.type": "region",
+        "map.region": "world"
+      },
+      "row": 18,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 9,
+      "name": "At-Risk Customers",
+      "description": "Table showing customers who haven't purchased recently",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT c.name as customer_name, c.email, c.phone, MAX(s.created_at) as last_purchase, SUM(s.total_amount) as total_revenue, CURRENT_DATE - MAX(s.created_at)::date as days_since_last_purchase FROM customers c LEFT JOIN sales s ON c.id = s.customer_id WHERE c.tenant_id = {{tenant_id}} GROUP BY c.id HAVING MAX(s.created_at) < CURRENT_DATE - INTERVAL '60 days' OR MAX(s.created_at) IS NULL ORDER BY total_revenue DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["total_revenue"], "type": "currency"}
+        ],
+        "table.conditional_formatting": [
+          {"column": "days_since_last_purchase", "type": "greater_than", "value": 90, "color": "#F44336"}
+        ]
+      },
+      "row": 24,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 10,
+      "name": "Customer Satisfaction Metrics",
+      "description": "Gauge chart showing average customer rating",
+      "display": "gauge",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT AVG(rating) as avg_rating FROM customer_feedback WHERE tenant_id = {{tenant_id}} AND created_at >= {{date_range}}"
+        }
+      },
+      "visualization_settings": {
+        "gauge.segments": [
+          {"min": 0, "max": 2, "color": "#F44336"},
+          {"min": 2, "max": 3.5, "color": "#FF9800"},
+          {"min": 3.5, "max": 5, "color": "#4CAF50"}
+        ]
+      },
+      "row": 30,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 4
+    },
+    {
+      "id": 11,
+      "name": "Repeat Purchase Rate",
+      "description": "Scalar showing percentage of repeat customers",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT ROUND(100.0 * COUNT(CASE WHEN purchase_count > 1 THEN 1 END) / NULLIF(COUNT(*), 0), 1) as repeat_rate FROM (SELECT customer_id, COUNT(*) as purchase_count FROM sales WHERE tenant_id = {{tenant_id}} AND customer_id IS NOT NULL AND created_at >= {{date_range}} GROUP BY customer_id) customer_purchases"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "repeat_rate",
+        "number_style": "percent"
+      },
+      "row": 30,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 4
+    }
+  ],
+  "layout": {
+    "type": "grid",
+    "columns": 12
+  }
+}

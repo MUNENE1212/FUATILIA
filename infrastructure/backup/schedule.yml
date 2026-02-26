@@ -1,0 +1,250 @@
+# Backup Schedule Configuration
+# Defines when and how backups should run
+
+# Global settings
+global:
+  # Backup retention policy
+  retention:
+    daily_days: 30        # Keep daily backups for 30 days
+    weekly_weeks: 12      # Keep weekly backups for 12 weeks
+    monthly_months: 12    # Keep monthly backups for 12 months
+
+  # Notification settings
+  notifications:
+    on_success: true
+    on_failure: true
+    webhook_url: "${NOTIFICATION_WEBHOOK}"
+    email: "ops@smartbiz.com"
+
+  # Storage settings
+  storage:
+    local_path: "/backups"
+    s3_bucket: "${AWS_S3_BUCKET}"
+    s3_prefix: "backups"
+    s3_region: "us-east-1"
+    compress: true
+    encrypt: false
+
+# Backup schedules
+schedules:
+  # Daily full backup
+  - name: daily_full_backup
+    enabled: true
+    cron: "0 2 * * *"  # 2 AM UTC daily
+    backup_type: full
+    components:
+      - postgres
+      - redis
+      - files
+      - config
+    options:
+      compress: true
+      verify: true
+      upload_to_s3: true
+    retention:
+      keep_days: 30
+
+  # Hourly database backup
+  - name: hourly_database_backup
+    enabled: true
+    cron: "15 * * * *"  # Every hour at minute 15
+    backup_type: full
+    components:
+      - postgres
+      - redis
+    options:
+      compress: true
+      verify: false
+      upload_to_s3: true
+    retention:
+      keep_days: 7
+
+  # Weekly full backup (long retention)
+  - name: weekly_archive_backup
+    enabled: true
+    cron: "0 3 * * 0"  # Sunday at 3 AM UTC
+    backup_type: full
+    components:
+      - postgres
+      - redis
+      - clickhouse
+      - files
+      - config
+    options:
+      compress: true
+      verify: true
+      upload_to_s3: true
+      encrypt: true
+    retention:
+      keep_weeks: 12
+
+  # Monthly archive backup
+  - name: monthly_archive_backup
+    enabled: true
+    cron: "0 4 1 * *"  # 1st of month at 4 AM UTC
+    backup_type: full
+    components:
+      - postgres
+      - redis
+      - clickhouse
+      - files
+      - config
+    options:
+      compress: true
+      verify: true
+      upload_to_s3: true
+      encrypt: true
+    retention:
+      keep_months: 12
+
+  # ClickHouse analytics backup (daily)
+  - name: daily_analytics_backup
+    enabled: true
+    cron: "0 4 * * *"  # Daily at 4 AM UTC
+    backup_type: full
+    components:
+      - clickhouse
+    options:
+      compress: true
+      verify: true
+      upload_to_s3: true
+    retention:
+      keep_days: 90
+
+# Component-specific settings
+components:
+  postgres:
+    host: "${POSTGRES_HOST:-localhost}"
+    port: ${POSTGRES_PORT:-5432}
+    user: "${POSTGRES_USER:-postgres}"
+    password: "${POSTGRES_PASSWORD}"
+    database: "${POSTGRES_DB:-smartbiz}"
+    options:
+      format: plain
+      verbose: false
+      include_create: true
+      exclude_tables:
+        - "session_logs"
+        - "audit_logs_old"
+
+  redis:
+    host: "${REDIS_HOST:-localhost}"
+    port: ${REDIS_PORT:-6379}
+    password: "${REDIS_PASSWORD}"
+    options:
+      save_before_backup: true
+
+  clickhouse:
+    host: "${CLICKHOUSE_HOST:-localhost}"
+    port: ${CLICKHOUSE_PORT:-9000}
+    user: "${CLICKHOUSE_USER:-default}"
+    password: "${CLICKHOUSE_PASSWORD}"
+    database: smartbiz
+    options:
+      format: TabSeparated
+      include_schemas: true
+
+  files:
+    paths:
+      - "/uploads"
+      - "/app/public/uploads"
+    exclude_patterns:
+      - "*.tmp"
+      - "*.temp"
+      - ".DS_Store"
+      - "thumbs.db"
+    options:
+      follow_symlinks: false
+
+  config:
+    paths:
+      - "/app/config"
+      - "/app/.env"
+    exclude_patterns:
+      - "*.log"
+      - "*.cache"
+    options:
+      include_secrets: false
+
+# Pre-backup hooks
+pre_hooks:
+  - name: flush_redis
+    enabled: false
+    command: "redis-cli BGSAVE"
+    on_components:
+      - redis
+
+  - name: checkpoint_postgres
+    enabled: true
+    command: "psql -c 'CHECKPOINT;'"
+    on_components:
+      - postgres
+
+# Post-backup hooks
+post_hooks:
+  - name: verify_backup
+    enabled: true
+    command: "/app/scripts/verify-backup.sh"
+    on_failure: warn
+
+  - name: cleanup_old_backups
+    enabled: true
+    command: "/app/scripts/cleanup-backups.sh"
+    on_failure: ignore
+
+# Monitoring and alerting
+monitoring:
+  # Prometheus metrics
+  metrics:
+    enabled: true
+    port: 9090
+    path: /metrics
+
+  # Health check endpoint
+  health_check:
+    enabled: true
+    endpoint: /health/backup
+    last_backup_threshold_hours: 26
+
+  # Alerts
+  alerts:
+    - name: backup_missed
+      condition: "last_backup_age_hours > 26"
+      severity: warning
+
+    - name: backup_failed
+      condition: "backup_status == 'failed'"
+      severity: critical
+
+    - name: backup_size_anomaly
+      condition: "backup_size_change_percent < -50 or backup_size_change_percent > 100"
+      severity: warning
+
+# Kubernetes CronJob configuration (for Kubernetes deployments)
+kubernetes:
+  enabled: true
+  namespace: smartbiz
+  service_account: backup-service-account
+  concurrency_policy: Forbid
+  successful_jobs_history_limit: 3
+  failed_jobs_history_limit: 5
+  restart_policy: OnFailure
+  resources:
+    requests:
+      memory: "512Mi"
+      cpu: "250m"
+    limits:
+      memory: "1Gi"
+      cpu: "500m"
+  volumes:
+    - name: backup-storage
+      persistentVolumeClaim:
+        claimName: backup-pvc
+    - name: upload-storage
+      persistentVolumeClaim:
+        claimName: uploads-pvc
+  env_from:
+    - secretRef:
+        name: backup-credentials
+    - configMapRef:
+        name: backup-config

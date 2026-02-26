@@ -1,0 +1,89 @@
+# SmartBiz v2 Frontend Production Dockerfile
+# Multi-stage build optimized for production deployment
+# Target: ~150MB RAM usage
+
+# ============================================
+# Stage 1: Dependencies - Install node modules
+# ============================================
+FROM node:20-alpine AS deps
+
+# Check https://github.com/nodejs/docker-node/tree/b4117f9333da4138b03a546ec926ef50a31506c3#nodealpine to understand why libc6-compat might be needed.
+RUN apk add --no-cache libc6-compat
+
+WORKDIR /app
+
+# Copy package files
+COPY package.json package-lock.json* ./
+
+# Install dependencies with production optimizations
+RUN npm ci --only=production --ignore-scripts && \
+    npm cache clean --force
+
+# ============================================
+# Stage 2: Builder - Build the application
+# ============================================
+FROM node:20-alpine AS builder
+
+WORKDIR /app
+
+# Copy dependencies from deps stage
+COPY --from=deps /app/node_modules ./node_modules
+COPY . .
+
+# Set environment variables for build
+ENV NEXT_TELEMETRY_DISABLED=1 \
+    NODE_ENV=production \
+    # Enable standalone output for smaller image
+    NEXT_BUILD_STANDALONE=true
+
+# Build the application
+RUN npm run build
+
+# ============================================
+# Stage 3: Runner - Production image
+# ============================================
+FROM node:20-alpine AS runner
+
+WORKDIR /app
+
+# Set environment variables
+ENV NODE_ENV=production \
+    NEXT_TELEMETRY_DISABLED=1 \
+    PORT=3000 \
+    HOSTNAME="0.0.0.0" \
+    # Memory optimization for Node.js
+    NODE_OPTIONS="--max-old-space-size=128"
+
+# Create non-root user for security
+RUN addgroup --system --gid 1001 nodejs && \
+    adduser --system --uid 1001 nextjs
+
+# Copy built application from builder
+COPY --from=builder /app/public ./public
+
+# Set up correct permissions for prerender cache
+RUN mkdir -p .next && chown -R nextjs:nodejs .next
+
+# Automatically leverage output traces to reduce image size
+# https://nextjs.org/docs/advanced-features/output-file-tracing
+COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
+COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
+
+# Switch to non-root user
+USER nextjs
+
+# Expose port
+EXPOSE 3000
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+    CMD wget --no-verbose --tries=1 --spider http://localhost:3000/health || exit 1
+
+# Labels for container metadata
+LABEL maintainer="SmartBiz Team" \
+      version="2.0.0" \
+      description="SmartBiz v2 Frontend - Production" \
+      service="frontend"
+
+# Start the application
+CMD ["node", "server.js"]

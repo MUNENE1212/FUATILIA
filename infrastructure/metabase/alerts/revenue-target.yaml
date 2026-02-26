@@ -1,0 +1,224 @@
+# Revenue Target Achievement Alert
+# Triggers when weekly revenue target is achieved
+
+alert:
+  name: "Revenue Target Achievement"
+  description: "Celebrate and notify when weekly revenue target is achieved"
+  enabled: true
+
+  # Alert conditions
+  condition:
+    query:
+      database: 1
+      type: native
+      native:
+        query: |
+          WITH weekly_progress AS (
+            SELECT
+              st.weekly_target,
+              COALESCE(SUM(s.total_amount), 0) as current_revenue,
+              ROUND(100.0 * COALESCE(SUM(s.total_amount), 0) / NULLIF(st.weekly_target, 0), 1) as achievement_pct,
+              DATE_TRUNC('week', CURRENT_DATE) as week_start,
+              CURRENT_DATE - DATE_TRUNC('week', CURRENT_DATE)::date as days_into_week,
+              7 - (CURRENT_DATE - DATE_TRUNC('week', CURRENT_DATE)::date) as days_remaining
+            FROM sales_targets st
+            LEFT JOIN sales s ON s.tenant_id = st.tenant_id
+              AND s.created_at >= DATE_TRUNC('week', CURRENT_DATE)
+            WHERE st.tenant_id = {{tenant_id}}
+            GROUP BY st.weekly_target
+          )
+          SELECT
+            *,
+            CASE
+              WHEN achievement_pct >= 100 THEN 'target_achieved'
+              WHEN achievement_pct >= 90 THEN 'target_close'
+              ELSE 'in_progress'
+            END as status
+          FROM weekly_progress
+          WHERE achievement_pct >= {{target_threshold}}
+
+    # Trigger when achievement reaches threshold
+    trigger:
+      type: scalar
+      operator: ">="
+      value: 100  # Alert when 100% achieved
+      rearm_seconds: 604800  # Only alert once per week (7 days)
+
+  # Notification settings
+  notification:
+    channels:
+      - type: email
+        recipients:
+          - "{{tenant_admin_email}}"
+          - "{{business_owner_email}}"
+          - "{{sales_manager_email}}"
+        subject: "🎉 Congratulations! Weekly Revenue Target Achieved - {{business_name}}"
+        body_template: |
+          🎉 TARGET ACHIEVED! 🎉
+          ======================
+
+          Business: {{business_name}}
+          Week Starting: {{week_start}}
+
+          EXCELLENT PERFORMANCE!
+          ----------------------
+          Weekly Target:     KES {{format_currency weekly_target}}
+          Revenue Achieved:  KES {{format_currency current_revenue}}
+          Achievement:       {{achievement_pct}}%
+
+          You achieved your weekly target with {{days_remaining}} days to spare!
+
+          🏆 TEAM RECOGNITION
+          -------------------
+          Top Performers This Week:
+          {{#each top_performers}}
+          - {{user_name}}: KES {{format_currency sales_total}}
+          {{/each}}
+
+          📊 KEY METRICS
+          -------------
+          Total Transactions: {{transaction_count}}
+          Average Sale:       KES {{format_currency avg_transaction}}
+          Best Selling Day:   {{best_day}}
+
+          Keep up the great work!
+
+          View detailed report: {{metabase_url}}/dashboard/sales
+
+          ---
+          Congratulations from SmartBiz Analytics
+          Generated at: {{current_timestamp}}
+
+      - type: slack
+        webhook_url: "{{slack_webhook_url}}"
+        channel: "#sales-wins"
+        message_template: |
+          {
+            "text": "🎉 Revenue Target Achieved! - {{business_name}}",
+            "attachments": [
+              {
+                "color": "good",
+                "title": "Weekly Target Crushed!",
+                "fields": [
+                  {
+                    "title": "Target",
+                    "value": "KES {{format_currency weekly_target}}",
+                    "short": true
+                  },
+                  {
+                    "title": "Achieved",
+                    "value": "KES {{format_currency current_revenue}}",
+                    "short": true
+                  },
+                  {
+                    "title": "Achievement",
+                    "value": "{{achievement_pct}}%",
+                    "short": true
+                  },
+                  {
+                    "title": "Days Remaining",
+                    "value": "{{days_remaining}}",
+                    "short": true
+                  }
+                ],
+                "footer": "SmartBiz Analytics",
+                "footer_icon": "{{app_logo_url}}"
+              }
+            ]
+          }
+
+      - type: webhook
+        url: "{{celebration_webhook_url}}"
+        method: POST
+        headers:
+          Content-Type: application/json
+        body_template: |
+          {
+            "event": "revenue_target_achieved",
+            "tenant_id": "{{tenant_id}}",
+            "business_name": "{{business_name}}",
+            "target": {{weekly_target}},
+            "achieved": {{current_revenue}},
+            "achievement_percentage": {{achievement_pct}},
+            "week_start": "{{week_start}}",
+            "timestamp": "{{current_timestamp}}"
+          }
+
+  # Multiple achievement milestones
+  milestones:
+    enabled: true
+    levels:
+      - threshold: 90
+        name: "Almost There!"
+        notify: "{{sales_team_email}}"
+
+      - threshold: 100
+        name: "Target Achieved!"
+        notify: "{{all_stakeholders}}"
+
+      - threshold: 125
+        name: "Outstanding Performance!"
+        notify: "{{management_team}}"
+
+      - threshold: 150
+        name: "Record Breaking!"
+        notify: "{{executive_team}}"
+
+  # Schedule - Check hourly during business hours
+  schedule:
+    type: periodic
+    interval: hourly
+    active_hours:
+      start: "08:00"
+      end: "20:00"
+    timezone: "Africa/Nairobi"
+    days:
+      - monday
+      - tuesday
+      - wednesday
+      - thursday
+      - friday
+      - saturday
+
+  # Rate limiting - prevent spam
+  rate_limit:
+    enabled: true
+    max_alerts_per_week: 1  # Only alert once when target is first achieved
+    reset_on: "monday_00:00"
+
+  # Celebration features
+  celebration:
+    enabled: true
+    confetti_animation: true
+    badge_earned: "target_achiever"
+    points_awarded: 100
+
+  # Tenant isolation
+  tenant_filtering:
+    enabled: true
+    parameter: "tenant_id"
+    multi_tenant: true
+
+  # Follow-up actions
+  follow_up:
+    enabled: true
+    actions:
+      - delay_hours: 24
+        type: suggestion
+        message: "Consider increasing next week's target by 10%"
+        link: "{{metabase_url}}/settings/targets"
+
+      - delay_hours: 48
+        type: report
+        send_weekly_analysis: true
+
+  # Metadata
+  metadata:
+    created_by: "system"
+    created_at: "2025-01-01T00:00:00Z"
+    version: "1.0"
+    tags:
+      - sales
+      - targets
+      - achievements
+      - celebrations

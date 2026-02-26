@@ -1,0 +1,183 @@
+{
+  "name": "Sales Analytics",
+  "description": "Comprehensive sales performance dashboard with trends, breakdowns, and targets",
+  "parameters": [
+    {
+      "id": "date_range",
+      "name": "Date Range",
+      "type": "date/all-options",
+      "default": "past30days"
+    },
+    {
+      "id": "tenant_id",
+      "name": "Tenant ID",
+      "type": "category",
+      "required": true
+    },
+    {
+      "id": "category",
+      "name": "Product Category",
+      "type": "category"
+    }
+  ],
+  "cards": [
+    {
+      "id": 1,
+      "name": "Daily Sales Trend",
+      "description": "Line chart showing daily sales revenue over time",
+      "display": "line",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT sale_date, SUM(total_amount) as revenue, COUNT(*) as transactions FROM v_daily_sales WHERE tenant_id = {{tenant_id}} AND sale_date >= {{date_range}} GROUP BY sale_date ORDER BY sale_date"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["sale_date"],
+        "graph.metrics": ["revenue", "transactions"],
+        "graph.show_trendline": true
+      },
+      "row": 0,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 2,
+      "name": "Sales by Payment Method",
+      "description": "Pie chart showing sales distribution by payment method",
+      "display": "pie",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT payment_method, SUM(total_amount) as total, COUNT(*) as count FROM sales WHERE tenant_id = {{tenant_id}} AND created_at >= {{date_range}} GROUP BY payment_method"
+        }
+      },
+      "visualization_settings": {
+        "pie.show_legend": true,
+        "pie.show_percentage": true
+      },
+      "row": 6,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 3,
+      "name": "Top Selling Products",
+      "description": "Bar chart of top 10 products by quantity sold",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT p.name, SUM(si.quantity) as qty_sold, SUM(si.total_price) as revenue FROM sale_items si JOIN products p ON si.product_id = p.id JOIN sales s ON si.sale_id = s.id WHERE s.tenant_id = {{tenant_id}} AND s.created_at >= {{date_range}} GROUP BY p.name ORDER BY qty_sold DESC LIMIT 10"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["name"],
+        "graph.metrics": ["qty_sold"],
+        "graph.colors": ["#4CAF50"]
+      },
+      "row": 6,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 4,
+      "name": "Sales by Hour",
+      "description": "Bar chart showing sales distribution by hour of day (for staffing decisions)",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT EXTRACT(HOUR FROM created_at) as hour, COUNT(*) as transactions, SUM(total_amount) as revenue FROM sales WHERE tenant_id = {{tenant_id}} AND created_at >= {{date_range}} GROUP BY hour ORDER BY hour"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["hour"],
+        "graph.metrics": ["transactions"],
+        "graph.x_axis.title_text": "Hour of Day",
+        "graph.y_axis.title_text": "Number of Transactions"
+      },
+      "row": 12,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 5,
+      "name": "Revenue vs Target",
+      "description": "Comparison of actual revenue against weekly/monthly targets",
+      "display": "combo",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('week', sale_date) as week, SUM(total_amount) as actual_revenue, AVG(weekly_target) as target FROM v_daily_sales v JOIN sales_targets st ON v.tenant_id = st.tenant_id WHERE v.tenant_id = {{tenant_id}} AND v.sale_date >= {{date_range}} GROUP BY week ORDER BY week"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["week"],
+        "graph.metrics": ["actual_revenue", "target"],
+        "graph.colors": ["#2196F3", "#FF9800"]
+      },
+      "row": 12,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 6,
+      "name": "Weekly Sales Trend",
+      "description": "Aggregated weekly sales with moving average",
+      "display": "line",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('week', sale_date) as week, SUM(total_amount) as weekly_revenue, AVG(SUM(total_amount)) OVER (ORDER BY DATE_TRUNC('week', sale_date) ROWS BETWEEN 3 PRECEDING AND CURRENT ROW) as moving_avg FROM v_daily_sales WHERE tenant_id = {{tenant_id}} AND sale_date >= {{date_range}} GROUP BY week ORDER BY week"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["week"],
+        "graph.metrics": ["weekly_revenue", "moving_avg"],
+        "graph.show_trendline": true
+      },
+      "row": 18,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 7,
+      "name": "Monthly Sales Summary",
+      "description": "Key metrics table with monthly sales summary",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('month', sale_date) as month, COUNT(DISTINCT sale_date) as days, SUM(total_amount) as revenue, COUNT(*) as transactions, AVG(total_amount) as avg_transaction FROM v_daily_sales WHERE tenant_id = {{tenant_id}} AND sale_date >= {{date_range}} GROUP BY month ORDER BY month DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["revenue", "avg_transaction"], "type": "currency"}
+        ]
+      },
+      "row": 24,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 4
+    }
+  ],
+  "layout": {
+    "type": "grid",
+    "columns": 12
+  }
+}

@@ -1,0 +1,16 @@
+-r base.txt
+
+# Production Monitoring
+prometheus-client==0.21.0
+opentelemetry-api==1.27.0
+opentelemetry-sdk==1.27.0
+opentelemetry-instrumentation-fastapi==0.48b0
+
+# Production Server
+gunicorn==23.0.0
+
+# Sentry (Error Tracking)
+sentry-sdk==2.13.0
+
+# AWS (if using AWS RDS, S3, etc.)
+boto3==1.35.19

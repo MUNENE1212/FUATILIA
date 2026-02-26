@@ -1,0 +1,229 @@
+{
+  "name": "Inventory Analytics",
+  "description": "Inventory management dashboard with stock levels, alerts, and turnover analysis",
+  "parameters": [
+    {
+      "id": "tenant_id",
+      "name": "Tenant ID",
+      "type": "category",
+      "required": true
+    },
+    {
+      "id": "category",
+      "name": "Product Category",
+      "type": "category"
+    },
+    {
+      "id": "stock_status",
+      "name": "Stock Status",
+      "type": "category",
+      "values": ["in_stock", "low_stock", "out_of_stock"]
+    }
+  ],
+  "cards": [
+    {
+      "id": 1,
+      "name": "Stock Levels by Category",
+      "description": "Bar chart showing current stock quantities by product category",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT c.name as category, SUM(i.quantity) as total_stock, COUNT(p.id) as product_count FROM inventory i JOIN products p ON i.product_id = p.id JOIN categories c ON p.category_id = c.id WHERE i.tenant_id = {{tenant_id}} GROUP BY c.name ORDER BY total_stock DESC"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["category"],
+        "graph.metrics": ["total_stock"],
+        "graph.colors": ["#3F51B5"]
+      },
+      "row": 0,
+      "col": 0,
+      "sizeX": 8,
+      "sizeY": 6
+    },
+    {
+      "id": 2,
+      "name": "Low Stock Alert Count",
+      "description": "Scalar showing number of products below reorder point",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT COUNT(*) as low_stock_count FROM v_inventory_health WHERE tenant_id = {{tenant_id}} AND stock_status = 'low_stock'"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "low_stock_count",
+        "number_style": "bold"
+      },
+      "row": 0,
+      "col": 8,
+      "sizeX": 4,
+      "sizeY": 3
+    },
+    {
+      "id": 3,
+      "name": "Out of Stock Count",
+      "description": "Scalar showing number of out of stock products",
+      "display": "scalar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT COUNT(*) as out_of_stock_count FROM v_inventory_health WHERE tenant_id = {{tenant_id}} AND stock_status = 'out_of_stock'"
+        }
+      },
+      "visualization_settings": {
+        "scalar.field": "out_of_stock_count",
+        "number_style": "bold"
+      },
+      "row": 3,
+      "col": 8,
+      "sizeX": 4,
+      "sizeY": 3
+    },
+    {
+      "id": 4,
+      "name": "Low Stock Products",
+      "description": "Table listing all products below reorder threshold",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT p.name as product_name, c.name as category, i.quantity as current_stock, i.reorder_point, (i.reorder_point - i.quantity) as reorder_qty, p.unit_price FROM inventory i JOIN products p ON i.product_id = p.id JOIN categories c ON p.category_id = c.id WHERE i.tenant_id = {{tenant_id}} AND i.quantity <= i.reorder_point ORDER BY (i.reorder_point - i.quantity) DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["unit_price"], "type": "currency"},
+          {"columns": ["current_stock", "reorder_point", "reorder_qty"], "type": "number"}
+        ],
+        "table.conditional_formatting": [
+          {"column": "current_stock", "type": "less_than", "value": 5, "color": "#F44336"}
+        ]
+      },
+      "row": 6,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 5,
+      "name": "Stock Turnover Rate by Category",
+      "description": "Bar chart showing inventory turnover rates",
+      "display": "bar",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT c.name as category, ROUND(SUM(si.quantity)::numeric / NULLIF(AVG(i.quantity), 0), 2) as turnover_rate FROM sale_items si JOIN products p ON si.product_id = p.id JOIN categories c ON p.category_id = c.id JOIN inventory i ON p.id = i.product_id JOIN sales s ON si.sale_id = s.id WHERE s.tenant_id = {{tenant_id}} AND s.created_at >= NOW() - INTERVAL '30 days' GROUP BY c.name ORDER BY turnover_rate DESC"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["category"],
+        "graph.metrics": ["turnover_rate"],
+        "graph.y_axis.title_text": "Turnover Rate"
+      },
+      "row": 12,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 6,
+      "name": "Inventory Value Over Time",
+      "description": "Line chart tracking total inventory value",
+      "display": "line",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT DATE_TRUNC('week', created_at) as week, SUM(quantity * unit_price) as inventory_value FROM inventory_snapshots WHERE tenant_id = {{tenant_id}} GROUP BY week ORDER BY week"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["week"],
+        "graph.metrics": ["inventory_value"],
+        "graph.y_axis.title_text": "Value (KES)"
+      },
+      "row": 12,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 7,
+      "name": "Reorder Recommendations",
+      "description": "Table with suggested reorder quantities and estimated costs",
+      "display": "table",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT p.name as product_name, i.quantity as current_stock, i.reorder_point, i.max_stock_level, LEAST(i.max_stock_level - i.quantity, i.reorder_quantity) as suggested_order_qty, p.cost_price, LEAST(i.max_stock_level - i.quantity, i.reorder_quantity) * p.cost_price as estimated_cost FROM inventory i JOIN products p ON i.product_id = p.id WHERE i.tenant_id = {{tenant_id}} AND i.quantity <= i.reorder_point ORDER BY estimated_cost DESC"
+        }
+      },
+      "visualization_settings": {
+        "table.column_formatting": [
+          {"columns": ["cost_price", "estimated_cost"], "type": "currency"}
+        ]
+      },
+      "row": 18,
+      "col": 0,
+      "sizeX": 12,
+      "sizeY": 6
+    },
+    {
+      "id": 8,
+      "name": "Stock Status Distribution",
+      "description": "Pie chart showing distribution of stock statuses",
+      "display": "pie",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT CASE WHEN quantity = 0 THEN 'Out of Stock' WHEN quantity <= reorder_point THEN 'Low Stock' ELSE 'In Stock' END as status, COUNT(*) as count FROM inventory WHERE tenant_id = {{tenant_id}} GROUP BY status"
+        }
+      },
+      "visualization_settings": {
+        "pie.show_legend": true,
+        "pie.show_percentage": true,
+        "pie.colors": {"Out of Stock": "#F44336", "Low Stock": "#FF9800", "In Stock": "#4CAF50"}
+      },
+      "row": 24,
+      "col": 0,
+      "sizeX": 6,
+      "sizeY": 6
+    },
+    {
+      "id": 9,
+      "name": "Days of Stock Remaining",
+      "description": "Scatter plot showing estimated days until stockout",
+      "display": "scatter",
+      "dataset_query": {
+        "database": 1,
+        "type": "native",
+        "native": {
+          "query": "SELECT p.name, i.quantity, COALESCE(AVG_daily_SALES.avg_sold, 0) as daily_avg, CASE WHEN COALESCE(AVG_DAILY_SALES.avg_sold, 0) = 0 THEN 999 ELSE ROUND(i.quantity::numeric / AVG_DAILY_SALES.avg_sold, 0) END as days_remaining FROM inventory i JOIN products p ON i.product_id = p.id LEFT JOIN (SELECT si.product_id, AVG(si.quantity::numeric / COUNT(DISTINCT s.created_at)) as avg_sold FROM sale_items si JOIN sales s ON si.sale_id = s.id WHERE s.created_at >= NOW() - INTERVAL '30 days' GROUP BY si.product_id) AVG_DAILY_SALES ON p.id = AVG_DAILY_SALES.product_id WHERE i.tenant_id = {{tenant_id}} ORDER BY days_remaining ASC LIMIT 20"
+        }
+      },
+      "visualization_settings": {
+        "graph.dimensions": ["name"],
+        "graph.metrics": ["days_remaining"],
+        "graph.y_axis.title_text": "Days Until Stockout"
+      },
+      "row": 24,
+      "col": 6,
+      "sizeX": 6,
+      "sizeY": 6
+    }
+  ],
+  "layout": {
+    "type": "grid",
+    "columns": 12
+  }
+}

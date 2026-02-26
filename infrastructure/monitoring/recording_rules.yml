@@ -1,0 +1,32 @@
+# SmartBiz v2 Prometheus Recording Rules
+# Pre-compute common queries for efficiency
+
+groups:
+  - name: smartbiz_recording_rules
+    interval: 30s
+    rules:
+      # Request rate per second (5 minute window)
+      - record: job:http_requests:rate5m
+        expr: sum by (job, method, path, status) (rate(http_requests_total[5m]))
+
+      # Request latency quantiles
+      - record: job:http_request_duration_seconds:p50
+        expr: histogram_quantile(0.5, sum by (job, le) (rate(http_request_duration_seconds_bucket[5m])))
+
+      - record: job:http_request_duration_seconds:p95
+        expr: histogram_quantile(0.95, sum by (job, le) (rate(http_request_duration_seconds_bucket[5m])))
+
+      - record: job:http_request_duration_seconds:p99
+        expr: histogram_quantile(0.99, sum by (job, le) (rate(http_request_duration_seconds_bucket[5m])))
+
+      # Error rate
+      - record: job:http_errors:rate5m
+        expr: sum by (job) (rate(http_requests_total{status=~"5.."}[5m]))
+
+      # Memory usage percentage
+      - record: container:memory_usage:percent
+        expr: (container_memory_usage_bytes / container_spec_memory_limit_bytes) * 100
+
+      # CPU usage percentage
+      - record: container:cpu_usage:percent
+        expr: rate(container_cpu_usage_seconds_total[5m]) * 100

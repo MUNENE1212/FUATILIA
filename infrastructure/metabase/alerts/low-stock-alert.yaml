@@ -1,0 +1,145 @@
+# Low Stock Alert Configuration
+# Triggers when any product falls below reorder threshold
+
+alert:
+  name: "Low Stock Alert"
+  description: "Alert when any product falls below reorder threshold"
+  enabled: true
+
+  # Alert conditions
+  condition:
+    query:
+      database: 1
+      type: native
+      native:
+        query: |
+          SELECT
+            p.name as product_name,
+            c.name as category,
+            i.quantity as current_stock,
+            i.reorder_point,
+            (i.reorder_point - i.quantity) as units_below_threshold
+          FROM inventory i
+          JOIN products p ON i.product_id = p.id
+          JOIN categories c ON p.category_id = c.id
+          WHERE i.tenant_id = {{tenant_id}}
+            AND i.quantity <= i.reorder_point
+          ORDER BY units_below_threshold DESC
+    trigger:
+      type: rows
+      operator: ">"
+      value: 0
+
+  # Notification settings
+  notification:
+    channels:
+      - type: email
+        recipients:
+          - "{{tenant_admin_email}}"
+          - "{{inventory_manager_email}}"
+        subject: "⚠️ Low Stock Alert - {{business_name}}"
+        body_template: |
+          LOW STOCK ALERT
+          ===============
+
+          Business: {{business_name}}
+          Date: {{current_date}}
+
+          The following products are below reorder threshold:
+
+          {{#each low_stock_items}}
+          - {{product_name}} ({{category}})
+            Current Stock: {{current_stock}}
+            Reorder Point: {{reorder_point}}
+            Units Below: {{units_below_threshold}}
+          {{/each}}
+
+          Immediate Action Required:
+          Please review and place purchase orders to replenish stock.
+
+          View Dashboard: {{metabase_url}}/dashboard/inventory
+
+          ---
+          This is an automated alert from SmartBiz Analytics
+
+      - type: slack
+        webhook_url: "{{slack_webhook_url}}"
+        channel: "#inventory-alerts"
+        message_template: |
+          {
+            "text": "⚠️ Low Stock Alert - {{business_name}}",
+            "attachments": [
+              {
+                "color": "warning",
+                "fields": [
+                  {
+                    "title": "Products Below Threshold",
+                    "value": "{{low_stock_count}}",
+                    "short": true
+                  },
+                  {
+                    "title": "Alert Time",
+                    "value": "{{current_timestamp}}",
+                    "short": true
+                  }
+                ],
+                "actions": [
+                  {
+                    "type": "button",
+                    "text": "View Inventory Dashboard",
+                    "url": "{{metabase_url}}/dashboard/inventory"
+                  }
+                ]
+              }
+            ]
+          }
+
+  # Schedule settings
+  schedule:
+    type: periodic
+    interval: hourly
+    check_times:
+      - "08:00"
+      - "12:00"
+      - "16:00"
+      - "20:00"
+
+  # Escalation settings
+  escalation:
+    enabled: true
+    levels:
+      - level: 1
+        delay_hours: 4
+        condition: "stock_critical"  # quantity = 0
+        notify:
+          - "{{owner_email}}"
+          - "{{operations_manager_email}}"
+
+      - level: 2
+        delay_hours: 8
+        condition: "stock_critical"
+        notify:
+          - "{{emergency_contact_email}}"
+
+  # Quiet hours (no alerts during these times)
+  quiet_hours:
+    enabled: true
+    start: "22:00"
+    end: "06:00"
+    timezone: "Africa/Nairobi"
+
+  # Tenant isolation
+  tenant_filtering:
+    enabled: true
+    parameter: "tenant_id"
+    multi_tenant: true
+
+  # Metadata
+  metadata:
+    created_by: "system"
+    created_at: "2025-01-01T00:00:00Z"
+    version: "1.0"
+    tags:
+      - inventory
+      - critical
+      - automated
