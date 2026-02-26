@@ -16,7 +16,7 @@ clickhouse-connect==0.7.16
 
 # Redis & Caching
 redis==4.6.0
-arq==0.26.0
+arq==0.27.0
 # Note: arq replaces Celery (lighter, async-native)
 
 # Authentication & Security
