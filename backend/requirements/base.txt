@@ -60,7 +60,7 @@ currencyconverter==0.17.17
 
 # File Upload
 python-magic==0.4.27
-aiofiles==24.1.0
+aiofiles==25.1.0
 
 # ClickHouse Driver (for analytics)
 clickhouse-driver==0.2.6
