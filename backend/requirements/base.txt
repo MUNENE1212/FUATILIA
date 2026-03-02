@@ -36,7 +36,7 @@ python-dotenv==1.0.1
 pydantic[email]==2.9.0
 
 # Validation
-email-validator==2.1.0.post1
+email-validator==2.3.0
 phonenumbers==8.13.40
 
 # CORS
